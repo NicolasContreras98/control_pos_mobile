@@ -7,6 +7,7 @@ import 'providers/pos_provider.dart';
 import 'screens/admin_perfiles_screen.dart';
 import 'screens/caja_screen.dart';
 import 'screens/catalogo_screen.dart';
+import 'screens/importar_base_datos_screen.dart';
 import 'screens/configuracion_screen.dart';
 import 'screens/historial_screen.dart';
 import 'screens/historial_turnos_screen.dart';
@@ -275,6 +276,39 @@ class _HomeShellState extends State<HomeShell> {
                       context,
                       MaterialPageRoute(
                         builder: (_) => const HistorialTurnosScreen(),
+                      ),
+                    );
+                  },
+                ),
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+                  leading: Icon(Icons.storage_rounded, color: Theme.of(context).colorScheme.primary),
+                  title: Text(
+                    'Importar base de datos',
+                    style: TextStyle(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.1,
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
+                  ),
+                  subtitle: Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Text(
+                      'Seleccionar archivo, vista previa y aplicar',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w400,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.68),
+                      ),
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const ImportarBaseDatosScreen(),
                       ),
                     );
                   },

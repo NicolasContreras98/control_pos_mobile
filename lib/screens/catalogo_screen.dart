@@ -1,3 +1,4 @@
+import '../widgets/menu_hamburguesa_drawer.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -484,6 +485,7 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
+      drawer: const MenuHamburguesaDrawer(),
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.menu),

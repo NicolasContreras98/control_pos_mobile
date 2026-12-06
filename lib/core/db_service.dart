@@ -1,3 +1,5 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:path_provider/path_provider.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart' show rootBundle;
@@ -225,6 +227,50 @@ class DbService {
     return importarDesdeCsvString(raw, targetDb: db);
   }
 
+  Future<String> importarBaseDeDatosDesdeSelector() async {
+    final result = await FilePicker.pickFiles(
+      type: FileType.any,
+    );
+
+    if (result.isEmpty) {
+      return 'Importación cancelada.';
+    }
+
+    final filePath = result.first.path;
+    if (filePath == null || filePath.trim().isEmpty) {
+      return 'No se pudo obtener la ruta del archivo seleccionado.';
+    }
+
+    final file = File(filePath);
+    if (!await file.exists()) {
+      return 'El archivo no existe en el almacenamiento.';
+    }
+
+    final fileName = result.first.name;
+    final lowerName = fileName.toLowerCase();
+
+    try {
+      final cantidad = await importarArchivoGenerico(filePath);
+      if (cantidad > 0) {
+        return 'Se importaron $cantidad registros desde "$fileName".';
+      }
+
+      final appDir = await getApplicationDocumentsDirectory();
+      final importDir = Directory(p.join(appDir.path, 'bases_importadas'));
+      if (!await importDir.exists()) {
+        await importDir.create(recursive: true);
+      }
+      final destino = File(
+        p.join(importDir.path, '${DateTime.now().millisecondsSinceEpoch}_$fileName'),
+      );
+      await file.copy(destino.path);
+
+      final extLabel = lowerName.contains('.') ? lowerName.split('.').last : 'sin extensión';
+      return 'Archivo "$fileName" ($extLabel) recibido y guardado en bases_importadas.';
+    } catch (e) {
+      return 'No se pudo importar "$fileName" directamente ($e).';
+    }
+  }
   Future<int> importarArchivoGenerico(String filePath) async {
     final ext = p.extension(filePath).toLowerCase();
     if (ext == '.db' || ext == '.sqlite' || ext == '.sqlite3') {
@@ -1023,7 +1069,6 @@ class DbService {
 
     return text.replaceAll('\u00C2', '');
   }
-
   String _normalizarBusqueda(String s) {
     return s
         .toUpperCase()
@@ -1040,44 +1085,70 @@ class DbService {
     final n = _normalizarBusqueda(_limpiarTexto(nombreProducto));
     final origen = _normalizarBusqueda(_limpiarTexto(categoriaOrigen ?? '')).trim();
 
-    if (RegExp(r'\b(FERNET|CERVEZA|BIRRA|VINO|TINTO|BLANCO|MALBEC|CABERNET|WHISKY|VODKA|GIN|RON|APERITIVO|GANCIA|CINZANO|CAMPARI|ESPUMANTE|SIDRA|FRIZZE|BRANCA)\b').hasMatch(n)) {
+    // 1. Alcohólicas
+    if (RegExp(r'\b(FERNET|CERVEZA|BIRRA|VINO|TINTO|MALBEC|CABERNET|CAB SAUV|CHARDON|SYRAH|MERLOT|TEMPRANILLO|BONARDA|TORRONTES|MOSCATO|WHISKY|VODKA|GIN|RON|APERITIVO|GANCIA|CINZANO|CAMPARI|ESPUMANTE|SIDRA|FRIZZE|BRANCA|BRAHMA|BUDW|QUILMES|STELLA|CORONA|ANDES|IMPERIAL|SCHNEIDER|DILEMA|FINCA MAGNOLIA)\b').hasMatch(n)) {
       return 'Alcohólicas';
     }
-    if (RegExp(r'\b(GASEOSA|COCA|COLA|PEPSI|SPRITE|FANTA|7UP|MIRINDA|PASO DE LOS TOROS|AGUA|SODA|JUGO|AQUARIUS|CEPITA|BAGGIO|ENERGIZANTE|SPEED|MONSTER|RED BULL|ISOTONICA|GATORADE|POWERADE|TERMA|CHOCOLATADA|CINDOR)\b').hasMatch(n)) {
+
+    // 2. Bebidas
+    if (RegExp(r'\b(GASEOSA|COCA|COLA|PEPSI|SPRITE|FANTA|7UP|MIRINDA|PASO DE LOS TOROS|CRUSH|AGUA|SODA|JUGO|AQUARIUS|CEPITA|BAGGIO|ADES|ENERGIZANTE|SPEED|MONSTER|RED BULL|ISOTONICA|GATORADE|POWERADE|TERMA|CHOCOLATADA|CINDOR|CLIGHT|TANG)\b').hasMatch(n)) {
       return 'Bebidas';
     }
-    if (RegExp(r'\b(LECHE|QUESO|CREMA|YOGUR|YOGURT|MANTECA|RICOTA|MASCARPONE|DULCE DE LECHE|CHOCOTORTA|FINLANDIA|SERENISIMA|ILOLAY|CASANCREM|MENDICRIM|DANONINO|SER)\b').hasMatch(n)) {
-      return 'Lácteos';
-    }
-    if (RegExp(r'\b(GELATINA|FLAN|POSTRE|BIZCOCHUELO|TORTA|BUDIN|POLVO PARA|HELADO|PALITO HELADO|BOMBON HELADO|POTE HELADO)\b').hasMatch(n)) {
-      return 'Postres y Helados';
-    }
-    if (RegExp(r'\b(CARAMELO|CHICLE|CHUPETIN|GOMITA|TURRON|OBLEA|ALFAJOR|CHOCOLATE|BOMBON|BAZOOKA|HALLS|BELDENT|PICO DULCE|TOFFI|SUGUS|FLYNN PAFF|ROCKLETS|MILKA|COFLER|ARCOR|BON O BON)\b').hasMatch(n)) {
-      return 'Golosinas';
-    }
-    if (RegExp(r'\b(GALLETITA|GALLETA|BIZCOCHO|PAN|LACTAL|TOSTADA|GRISIN|FACTURA|MEDIALUNA|VAINILLA|PAPA FRITA|PAPAS|MANI|PALITOS|CHIZITOS|DORITOS|SNACK|MAIZ INFLADO|TUTUCA)\b').hasMatch(n)) {
-      return 'Snacks y Panadería';
-    }
-    if (RegExp(r'\b(YERBA|MATE|CAFE|CAFE MOLIDO|CAFE INSTANTANEO|TE|SAQUITO|CACAO|NESQUIK|TODDY|CEREAL|COPOS|GRANOLA|MERMELADA|MIEL)\b').hasMatch(n)) {
-      return 'Desayuno y Merienda';
-    }
-    if (RegExp(r'\b(ARROZ|FIDEO|FIDEOS|HARINA|ACEITE|AZUCAR|SAL|LENTEJA|ARVEJA|GARBANZO|CHOCLO|JARDINERA|PURE DE TOMATE|TOMATE TRITURADO|CALDO|SOPA|MAYONESA|KETCHUP|MOSTAZA|ADEREZO|VINAGRE|ACETO|ATUN|CABALLA|SARDINA|POLENTA|AVENA)\b').hasMatch(n)) {
-      return 'Despensa';
-    }
-    if (RegExp(r'\b(SHAMPOO|ACONDICIONADOR|JABON DE TOCADOR|DESODORANTE|ANTITRANSPIRANTE|PASTA DENTAL|DENTIFRICO|CEPILLO DE DIENTES|CREMA CORPORAL|PERFUME|COLONIA|TALCO|PROTECTOR SOLAR|ALGODON|HISOPO|TOALLITA|PROTECTOR DIARIO)\b').hasMatch(n)) {
-      return 'Perfumería y Cuidado';
-    }
-    if (RegExp(r'\b(DETERGENTE|LAVANDINA|CLORO|LIMPIADOR|DESENGRASANTE|ESPONJA|VIRULANA|TRAPO|REJILLA|PAPEL HIGIENICO|ROLLO DE COCINA|SERVILLETA|PANUELO|BOLSA|CONSORCIO|RESIDUO|SUAVIZANTE|JABON LIQUIDO|QUITAMANCHA)\b').hasMatch(n)) {
-      return 'Limpieza y Papel';
-    }
-    if (RegExp(r'\b(CIGARRILLO|TABACO|ENCENDEDOR|MARLBORO|PHILIP|LUCKY|MASTER|RED POINT|CHESTERFIELD|PARLIAMENT|CAMEL|FOSFORO|FOSFOROS)\b').hasMatch(n)) {
-      return 'Cigarrillos y Encendedores';
-    }
-    if (RegExp(r'\b(PERRO|GATO|MASCOTA|ALIMENTO BALANCEADO|PEDIGREE|WHISKAS|CAT CHOW|DOG CHOW|PURINA|PIEDRAS SANITARIAS)\b').hasMatch(n)) {
-      return 'Mascotas';
+
+    // 3. Lácteos y Refrigerados
+    if (RegExp(r'\b(LECHE|QUESO|YOGUR|YOGURT|MANTECA|RICOTA|MASCARPONE|DULCE DE LECHE|FINLANDIA|SERENISIMA|ILOLAY|CASANCREM|MENDICRIM|DANONINO|COSALTA|SER|FIAMBRE|JAMON|SALAME)\b').hasMatch(n) ||
+        RegExp(r'\bCREMA\s+(DE\s+LECHE|CHANTILLY)\b').hasMatch(n)) {
+      return 'Lácteos y Refrigerados';
     }
 
-    if (origen.isNotEmpty && origen != 'GENERAL' && origen != 'ALMACEN') {
+    // 4. Panadería y Galletas
+    if (RegExp(r'\b(GALLETITA|GALLETITAS|GALLETA|GALLETAS|GALL|BIZCOCHO|BIZCOCHOS|BIZCOCHUELO|PAN|LACTAL|TOSTADA|TOSTADAS|GRISIN|GRISINES|FACTURA|FACTURAS|MEDIALUNA|MEDIALUNAS|VAINILLA|VAINILLAS|DUQUESA|MEDIA TARDE|MERENGADAS|SONRISAS|TRAVIATA|GRANIX)\b').hasMatch(n)) {
+      return 'Panadería y Galletas';
+    }
+
+    // 5. Golosinas y Snacks
+    if (RegExp(r'\b(CARAMELO|CARAMELOS|CHICLE|CHICLES|CHUPETIN|GOMITA|GOMITAS|TURRON|TURRONES|OBLEA|ALFAJOR|ALFAJORES|CHOCOLATE|CHOCO|AGUILA|BOMBON|BONOBON|BAZOOKA|HALLS|BELDENT|BUBBALOO|PALITO DE LA SELVA|PICO DULCE|TOFFI|SUGUS|FLYNN|ROCKLETS|MILKA|COFLER|BON O BON|MOGUL|ARITOS|BOCADITO|BOCADITOS|PAPA FRITA|PAPAS|MANI|PALITOS|CHIZITOS|DORITOS|LAYS|SNACK|SNACKS|MAIZ INFLADO|TUTUCA|POSTRE|GELATINA|FLAN|HELADO)\b').hasMatch(n)) {
+      return 'Golosinas y Snacks';
+    }
+
+    // 6. Desayuno y Merienda
+    if (RegExp(r'\b(YERBA|MATE|CAFE|CAFÉ|TE|SAQUITO|SAQUITOS|CACAO|NESQUIK|TODDY|CEREAL|CEREALES|COPOS|GRANOLA|FRUTIGRAN|MERMELADA|MERM|MIEL|DOLCA|EDULCORANTE|EDULC|AVENA)\b').hasMatch(n)) {
+      return 'Desayuno y Merienda';
+    }
+
+    // 7. Limpieza y Cuidado
+    if (RegExp(r'\b(SHAMPOO|SHAM|ACONDICIONADOR|ACOND|DESODORANTE|DESOD|ANTITRANSPIRANTE|PASTA DENTAL|DENTIFRICO|CEPILLO|PERFUME|COLONIA|TALCO|PROTECTOR SOLAR|ALGODON|HISOPO|TOALLITA|TOALLITAS|PROTECTOR DIARIO|PAÑAL|PANAL|DOVE|SEDAL|REXONA|PLUSBELLE|SUAVE|DETERGENTE|DETERG|DETER|LAVANDINA|LAVAND|CLORO|LIMPIADOR|LIMP|DESENGRASANTE|ESPONJA|VIRULANA|TRAPO|REJILLA|PAPEL HIGIENICO|ROLLO|SERVILLETA|PANUELO|PAÑUELO|BOLSA|BOLSAS|CONSORCIO|RESIDUO|SUAVIZANTE|QUITAMANCHA|AERO|BAYGON|RAID|ESPIRAL|ESPIR|BLEM|GLADE|LYSOFORM|CIF|ALA|ALCOHOL|CERAMICOL|ECHO|MUSCULO|VELA|VELAS|GIG|LAVAV)\b').hasMatch(n)) {
+      return 'Limpieza y Cuidado';
+    }
+    if (RegExp(r'\bMAROLIO\b').hasMatch(n) && !n.contains('ACEITE')) {
+      return 'Limpieza y Cuidado';
+    }
+    if (RegExp(r'\b(JABON|JABÓN|JAB)\b').hasMatch(n) &&
+        !RegExp(r'\b(PVO|POLVO|MATIC|ROPA|ECOLAV|COCO|LIQUIDO|LIQ)\b').hasMatch(n)) {
+      return 'Limpieza y Cuidado';
+    }
+
+    if (origen == 'GOLOSINAS' || origen == 'SNACKS' || origen == 'GOLOSINAS Y SNACKS') {
+      return 'Golosinas y Snacks';
+    }
+    if (origen == 'PERFUMERIA' ||
+        origen == 'PERFUMERIA Y CUIDADO' ||
+        origen == 'LIMPIEZA' ||
+        origen == 'LIMPIEZA Y HOGAR' ||
+        origen == 'LIMPIEZA Y CUIDADO') {
+      return 'Limpieza y Cuidado';
+    }
+    if (origen == 'LACTEOS' || origen == 'LACTEOS Y REFRIGERADOS') {
+      return 'Lácteos y Refrigerados';
+    }
+    if (origen == 'PANADERIA' || origen == 'PANADERIA Y GALLETAS' || origen == 'SNACKS Y PANADERIA') {
+      return 'Panadería y Galletas';
+    }
+    if (origen.isNotEmpty &&
+        origen != 'GENERAL' &&
+        origen != 'ALMACEN' &&
+        origen != 'DESPENSA' &&
+        origen != 'VARIOS') {
       return _limpiarTexto(categoriaOrigen!);
     }
 
