@@ -1,3 +1,5 @@
+import 'password_hasher.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'dart:convert';
@@ -8,6 +10,9 @@ import 'package:path/path.dart' as p;
 import '../models/modelos.dart';
 
 class DbService {
+  final FlutterSecureStorage _secure = const FlutterSecureStorage();
+  static const String _claveSmtpPass = 'smtp_app_password';
+  static final String _hashAdminDefault = PasswordHasher.hash('1234');
   static final DbService instance = DbService._internal();
   DbService._internal();
 
@@ -200,7 +205,7 @@ class DbService {
           {
             'email': 'admin@kiosco.com',
             'nombre': 'Admin',
-            'password': '1234',
+            'password': _hashAdminDefault,
             'rol_id': 1,
             'activo': 1,
           },
@@ -219,7 +224,7 @@ class DbService {
           {
             'email': 'admin@kiosco.com',
             'nombre': 'Admin',
-            'password': '1234',
+            'password': _hashAdminDefault,
             'rol_id': 1,
             'activo': 1,
           },
@@ -490,7 +495,25 @@ class DbService {
   Future<Map<String, dynamic>?> obtenerConfigSmtp() async {
     final db = await database;
     final rows = await db.query('config_smtp', limit: 1);
-    return rows.isNotEmpty ? rows.first : null;
+    if (rows.isEmpty) return null;
+    final mapa = Map<String, dynamic>.from(rows.first);
+
+    String? clave = await _secure.read(key: _claveSmtpPass);
+    final vieja = (mapa['app_password'] ?? '').toString();
+    if ((clave == null || clave.isEmpty) && vieja.isNotEmpty) {
+      // Migración: la clave que estaba en sqlite pasa al almacenamiento seguro.
+      await _secure.write(key: _claveSmtpPass, value: vieja);
+      await db.update(
+        'config_smtp',
+        {'app_password': '', 'password': ''},
+        where: 'id = ?',
+        whereArgs: [mapa['id']],
+      );
+      clave = vieja;
+    }
+    mapa['app_password'] = clave ?? '';
+    mapa['password'] = '';
+    return mapa;
   }
 
   Future<int> guardarConfigSmtp({
@@ -508,15 +531,22 @@ class DbService {
     final payload = <String, dynamic>{
       ...?data,
       if (emailRemitente != null) 'email_remitente': emailRemitente.trim(),
-      if (appPassword != null) 'app_password': appPassword.trim(),
       if (emailRemitente != null) 'usuario': emailRemitente.trim(),
-      if (appPassword != null) 'password': appPassword.trim(),
       if (host != null) 'host': host.trim(),
       'puerto': ?puerto,
       if (usuario != null) 'usuario': usuario.trim(),
-      if (password != null) 'password': password.trim(),
       if (ssl != null) 'ssl': ssl ? 1 : 0,
     };
+
+    // La clave de Gmail va al almacenamiento seguro, nunca a sqlite.
+    final claveNueva = (appPassword ?? data?['app_password'] ?? data?['password'] ?? password)
+        ?.toString()
+        .trim();
+    if (claveNueva != null && claveNueva.isNotEmpty) {
+      await _secure.write(key: _claveSmtpPass, value: claveNueva);
+    }
+    payload['app_password'] = '';
+    payload['password'] = '';
 
     if (existing == null) {
       return db.insert('config_smtp', payload);
@@ -587,29 +617,30 @@ class DbService {
   }
 
   Future<Usuario?> autenticarUsuario(String email, String password) async {
-    final db = await database;
-    final rows = await db.query(
-      'usuarios',
-      where: 'LOWER(email) = ? AND password = ? AND activo = 1',
-      whereArgs: [email.trim().toLowerCase(), password],
-      limit: 1,
-    );
-    if (rows.isEmpty) return null;
-    final map = rows.first;
-    final rolId = (map['rol_id'] as num?)?.toInt() ?? 1;
-    final rol = await _obtenerRolPorId(rolId);
-    return Usuario.fromMap(map, rol: rol);
+    final candidato = await obtenerUsuarioPorEmail(email.trim().toLowerCase());
+    if (candidato == null || !candidato.activo) return null;
+    if (!PasswordHasher.verificar(password, candidato.password)) return null;
+
+    if (PasswordHasher.requiereMigracion(candidato.password)) {
+      // Clave vieja en texto plano: ahora que es correcta, la pasamos a hash.
+      await actualizarPasswordPorEmail(candidato.email, password);
+      return obtenerUsuarioPorId(candidato.id!);
+    }
+    return candidato;
   }
 
   Future<Usuario> guardarUsuario(Usuario usuario) async {
     final db = await database;
-    final map = usuario.toMap();
+    final hashed = PasswordHasher.estaHasheada(usuario.password)
+        ? usuario.password
+        : PasswordHasher.hash(usuario.password);
+    final map = usuario.toMap()..['password'] = hashed;
     if (usuario.id == null) {
       final newId = await db.insert('usuarios', map);
-      return usuario.copyWith(id: newId);
+      return usuario.copyWith(id: newId, password: hashed);
     }
     await db.update('usuarios', map, where: 'id = ?', whereArgs: [usuario.id]);
-    return usuario;
+    return usuario.copyWith(password: hashed);
   }
 
   Future<int> cambiarEstadoUsuario(int id, bool activo) async {
@@ -621,7 +652,7 @@ class DbService {
     final db = await database;
     return db.update(
       'usuarios',
-      {'password': nuevaPassword},
+      {'password': PasswordHasher.hash(nuevaPassword)},
       where: 'LOWER(email) = ?',
       whereArgs: [email.trim().toLowerCase()],
     );
@@ -906,8 +937,8 @@ class DbService {
 
         if (item.producto.id != null) {
           await txn.rawUpdate(
-            'UPDATE productos SET stock_actual = CASE WHEN stock_actual - ? < 0 THEN 0 ELSE stock_actual - ? END WHERE id = ?',
-            [item.cantidad, item.cantidad, item.producto.id],
+            'UPDATE productos SET stock_actual = stock_actual - ? WHERE id = ?',
+            [item.cantidad, item.producto.id],
           );
         }
       }

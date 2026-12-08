@@ -1,3 +1,6 @@
+import 'package:flutter/foundation.dart';
+import '../core/dev_login.dart';
+import '../core/password_hasher.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -17,9 +20,12 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _db = DbService.instance;
-  final TextEditingController _emailCtrl =
-      TextEditingController(text: 'admin@kiosco.com');
-  final TextEditingController _passCtrl = TextEditingController(text: '1234');
+  final TextEditingController _emailCtrl = TextEditingController(
+    text: DevLogin.activo ? DevLogin.email : '',
+  );
+  final TextEditingController _passCtrl = TextEditingController(
+    text: DevLogin.activo ? DevLogin.pass : '',
+  );
   final FocusNode _passFocus = FocusNode();
 
   List<Usuario> _perfilesActivos = [];
@@ -389,9 +395,11 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final mostrarAyudaDefault = _perfilesActivos.any(
-      (u) => u.email == 'admin@kiosco.com' && u.password == '1234',
-    );
+    final mostrarAyudaDefault = kDebugMode &&
+        _perfilesActivos.any(
+          (u) => u.email == 'admin@kiosco.com' &&
+              PasswordHasher.verificar('1234', u.password),
+        );
 
     final emailVal = _validarEmail(_emailCtrl.text);
     final passVal = FormRules.validateRequiredText(

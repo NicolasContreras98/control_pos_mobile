@@ -19,8 +19,8 @@ class EmailService {
     required String codigo,
   }) async {
     final config = await DbService.instance.obtenerConfigSmtp();
-    final remitente = config?['smtp_email']?.toString() ?? '';
-    final appPass = config?['smtp_pass']?.toString() ?? '';
+    final remitente = config?['email_remitente']?.toString() ?? '';
+    final appPass = config?['app_password']?.toString() ?? '';
 
     if (remitente.isEmpty || appPass.isEmpty) {
       return 'El envío de correos aún no está configurado. Pedile al Administrador que cargue el Gmail remitente y su Contraseña de Aplicación desde Administrar Perfiles.';

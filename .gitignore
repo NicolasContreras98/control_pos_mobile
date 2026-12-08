@@ -47,3 +47,13 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 diagnostico_utf8.txt
+
+# Secretos locales
+dev.json
+.env
+.env.*
+*.jks
+*.keystore
+key.properties
+google-services.json
+GoogleService-Info.plist

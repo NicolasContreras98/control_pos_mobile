@@ -1,3 +1,4 @@
+import '../core/dev_login.dart';
 // ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
 import '../core/app_theme.dart';
@@ -60,6 +61,11 @@ class PosProvider extends ChangeNotifier {
       if (op != null && op.activo) {
         usuarioActual = op;
       }
+    }
+
+    // Solo en desarrollo: entra sola con las credenciales de dev.json.
+    if (DevLogin.activo && usuarioActual == null) {
+      await iniciarSesion(DevLogin.email, DevLogin.pass);
     }
 
     cargando = false;

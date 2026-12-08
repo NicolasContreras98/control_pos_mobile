@@ -1,3 +1,4 @@
+import '../core/password_hasher.dart';
 // ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -222,7 +223,7 @@ class _MiPerfilScreenState extends State<MiPerfilScreen> {
     final nueva = _passNuevaCtrl.text;
     if (actual.isEmpty && nueva.isEmpty) return true;
     if (nueva.isEmpty) return false;
-    return actual == u.password && nueva.length >= 4;
+    return PasswordHasher.verificar(actual, u.password) && nueva.length >= 4;
   }
 
   bool _tieneCambios(Usuario u) {
@@ -281,7 +282,7 @@ class _MiPerfilScreenState extends State<MiPerfilScreen> {
 
     String passwordFinal = u.password;
     if (_passNuevaCtrl.text.isNotEmpty) {
-      if (_passActualCtrl.text != u.password) {
+      if (!PasswordHasher.verificar(_passActualCtrl.text, u.password)) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
               content: Text('La contraseña actual ingresada es incorrecta.')),

@@ -1,3 +1,4 @@
+import '../core/password_hasher.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -164,7 +165,7 @@ class _AdminPerfilesScreenState extends State<AdminPerfilesScreen>
         message: 'Ingresá la nueva contraseña para cambiarla',
       );
     }
-    if (passActual != existente.password) {
+    if (!PasswordHasher.verificar(passActual, existente.password)) {
       return const FieldValidationState(
         status: FieldStatus.invalidRed,
         message: 'La contraseña actual no coincide',
