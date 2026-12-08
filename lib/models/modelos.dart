@@ -216,6 +216,7 @@ class Rol {
   final bool puedeAnularVentas;
   final bool puedeMovimientosCaja;
   final bool puedeEditarProductos;
+  final bool puedeDesactivarProductos;
   final bool puedeVerHistorialCajas;
   final bool puedeAdministrarPerfiles;
   final bool puedeConfigurar;
@@ -231,6 +232,7 @@ class Rol {
     this.puedeAnularVentas = false,
     this.puedeMovimientosCaja = false,
     this.puedeEditarProductos = false,
+    this.puedeDesactivarProductos = false,
     this.puedeVerHistorialCajas = false,
     this.puedeAdministrarPerfiles = false,
     this.puedeConfigurar = false,
@@ -248,6 +250,7 @@ class Rol {
       'puede_anular_ventas': puedeAnularVentas ? 1 : 0,
       'puede_movimientos_caja': puedeMovimientosCaja ? 1 : 0,
       'puede_editar_productos': puedeEditarProductos ? 1 : 0,
+      'puede_desactivar_productos': puedeDesactivarProductos ? 1 : 0,
       'puede_ver_historial_cajas': puedeVerHistorialCajas ? 1 : 0,
       'puede_administrar_perfiles': puedeAdministrarPerfiles ? 1 : 0,
       'puede_configurar': puedeConfigurar ? 1 : 0,

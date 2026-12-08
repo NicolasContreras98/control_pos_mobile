@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../core/db_service.dart';
+import '../core/form_validation.dart';
 import '../core/formatters.dart';
 import '../models/modelos.dart';
 import '../providers/pos_provider.dart';
@@ -50,6 +51,25 @@ class _CajaScreenState extends State<CajaScreen> {
     return double.tryParse(limpio);
   }
 
+  FieldValidationState _validarMontoNoNegativo(String rawValue) {
+    final limpio = rawValue
+        .replaceAll('\$', '')
+        .replaceAll(' ', '')
+        .replaceAll(',', '.')
+        .trim();
+    final parsed = double.tryParse(limpio);
+    if (parsed == null || parsed < 0) {
+      return const FieldValidationState(
+        status: FieldStatus.invalidRed,
+        message: 'Ingresá un monto válido (0 o mayor)',
+      );
+    }
+    return const FieldValidationState(
+      status: FieldStatus.validGreen,
+      message: 'Monto contado válido',
+    );
+  }
+
   Future<void> _registrarMovimiento(String tipo) async {
     final pos = context.read<PosProvider>();
     final turno = pos.turnoActivo;
@@ -60,63 +80,82 @@ class _CajaScreenState extends State<CajaScreen> {
 
     await showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(tipo == 'RETIRO'
-            ? 'Registrar Retiro de Caja'
-            : 'Registrar Ingreso de Efectivo'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: montoCtrl,
-              autofocus: true,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: 'Monto (\$)',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: motivoCtrl,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(
-                labelText: 'Motivo',
-                hintText: tipo == 'RETIRO'
-                    ? 'Ej: Pago preventista Coca-Cola'
-                    : 'Ej: Cambio extra',
-                border: const OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final monto = _parseDecimal(montoCtrl.text);
-              final motivo = motivoCtrl.text.trim();
-              if (monto == null || monto <= 0 || motivo.isEmpty) return;
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final montoVal = FormRules.validatePositivePrice(
+            rawValue: montoCtrl.text,
+            forceInvalidInitially: montoCtrl.text.trim().isEmpty,
+            invalidMessage: 'Ingresá un monto mayor a 0',
+            validMessage: 'Monto válido',
+          );
+          final motivoVal = FormRules.validateRequiredText(
+            value: motivoCtrl.text,
+            emptyMessage: 'El motivo es obligatorio',
+            validMessage: 'Motivo válido',
+          );
+          final puedeGuardar = montoVal.isValid && motivoVal.isValid;
 
-              await _db.registrarMovimientoCaja(
-                turnoId: turno!.id!,
-                tipo: tipo,
-                monto: monto,
-                motivo: motivo,
-              );
-              await pos.recargarTurno();
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('Guardar'),
-          ),
-        ],
+          return AlertDialog(
+            title: Text(tipo == 'RETIRO'
+                ? 'Registrar Retiro de Caja'
+                : 'Registrar Ingreso de Efectivo'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ValidatedFieldBox(
+                    controller: montoCtrl,
+                    label: 'Monto (\$) *',
+                    validation: montoVal,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    onChanged: (_) => setDialogState(() {}),
+                  ),
+                  const SizedBox(height: 12),
+                  ValidatedFieldBox(
+                    controller: motivoCtrl,
+                    label: 'Motivo *',
+                    validation: motivoVal,
+                    onChanged: (_) => setDialogState(() {}),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancelar'),
+              ),
+              FilledButton(
+                onPressed: puedeGuardar
+                    ? () async {
+                        final monto = _parseDecimal(montoCtrl.text);
+                        final motivo = motivoCtrl.text.trim();
+                        if (monto == null || monto <= 0 || motivo.isEmpty) {
+                          return;
+                        }
+
+                        await _db.registrarMovimientoCaja(
+                          turnoId: turno!.id!,
+                          tipo: tipo,
+                          monto: monto,
+                          motivo: motivo,
+                        );
+                        await pos.recargarTurno();
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      }
+                    : null,
+                child: const Text('Guardar'),
+              ),
+            ],
+          );
+        },
       ),
     );
 
+    montoCtrl.dispose();
+    motivoCtrl.dispose();
     await _cargarMovimientos();
   }
 
@@ -129,7 +168,6 @@ class _CajaScreenState extends State<CajaScreen> {
     final contadoCtrl =
         TextEditingController(text: esperado.toStringAsFixed(2));
     final obsCierreCtrl = TextEditingController();
-    String? errorObs;
     final messenger = ScaffoldMessenger.of(context);
 
     await showDialog(
@@ -138,9 +176,24 @@ class _CajaScreenState extends State<CajaScreen> {
         builder: (ctx, setDialogState) {
           final ctxScheme = Theme.of(ctx).colorScheme;
           final ctxDark = Theme.of(ctx).brightness == Brightness.dark;
+          final contadoVal = _validarMontoNoNegativo(contadoCtrl.text);
           final contado = _parseDecimal(contadoCtrl.text) ?? 0.0;
           final diferencia = contado - esperado;
           final hayDiferencia = diferencia.abs() > 0.009;
+
+          final obsVal = hayDiferencia
+              ? FormRules.validateRequiredText(
+                  value: obsCierreCtrl.text,
+                  emptyMessage:
+                      'Obligatoria cuando hay diferencia en caja',
+                  validMessage: 'Observación registrada',
+                )
+              : const FieldValidationState(
+                  status: FieldStatus.validGreen,
+                  message: 'Opcional sin diferencia de caja',
+                );
+
+          final puedeConfirmar = contadoVal.isValid && obsVal.isValid;
 
           Color colorDif =
               ctxDark ? Colors.greenAccent.shade200 : Colors.green.shade700;
@@ -166,22 +219,13 @@ class _CajaScreenState extends State<CajaScreen> {
                       style: const TextStyle(
                           fontSize: 16, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 12),
-                  TextField(
+                  ValidatedFieldBox(
                     controller: contadoCtrl,
-                    autofocus: true,
+                    label: 'Efectivo real contado (\$) *',
+                    validation: contadoVal,
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
-                    onChanged: (_) => setDialogState(() {
-                      if ((_parseDecimal(contadoCtrl.text) ?? 0.0 - esperado)
-                              .abs() <=
-                          0.009) {
-                        errorObs = null;
-                      }
-                    }),
-                    decoration: const InputDecoration(
-                      labelText: 'Efectivo real contado (\$)',
-                      border: OutlineInputBorder(),
-                    ),
+                    onChanged: (_) => setDialogState(() {}),
                   ),
                   const SizedBox(height: 12),
                   Container(
@@ -200,26 +244,24 @@ class _CajaScreenState extends State<CajaScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  TextField(
-                    controller: obsCierreCtrl,
-                    textCapitalization: TextCapitalization.sentences,
-                    maxLines: 2,
-                    onChanged: (_) {
-                      if (errorObs != null) {
-                        setDialogState(() => errorObs = null);
-                      }
-                    },
-                    decoration: InputDecoration(
-                      labelText: hayDiferencia
-                          ? 'Observaciones de cierre (obligatoria) *'
-                          : 'Observaciones de cierre (opcional)',
-                      hintText: hayDiferencia
-                          ? 'Explicá el motivo del sobrante o faltante...'
-                          : 'Notas del cierre de turno...',
-                      errorText: errorObs,
-                      border: const OutlineInputBorder(),
+                  if (hayDiferencia)
+                    ValidatedFieldBox(
+                      controller: obsCierreCtrl,
+                      label: 'Observaciones de cierre (obligatoria) *',
+                      validation: obsVal,
+                      onChanged: (_) => setDialogState(() {}),
+                    )
+                  else
+                    TextField(
+                      controller: obsCierreCtrl,
+                      textCapitalization: TextCapitalization.sentences,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'Observaciones de cierre (opcional)',
+                        hintText: 'Notas del cierre de turno...',
+                        border: OutlineInputBorder(),
+                      ),
                     ),
-                  ),
                   const SizedBox(height: 10),
                   Text(
                     'Al confirmar el cierre se cerrará automáticamente tu sesión de usuario.',
@@ -240,26 +282,22 @@ class _CajaScreenState extends State<CajaScreen> {
                   backgroundColor: Colors.red.shade700,
                   foregroundColor: Colors.white,
                 ),
-                onPressed: () async {
-                  if (hayDiferencia && obsCierreCtrl.text.trim().isEmpty) {
-                    setDialogState(() {
-                      errorObs =
-                          'Obligatoria cuando hay diferencia en caja.';
-                    });
-                    return;
-                  }
-                  await pos.cerrarTurnoYCerrarSesion(
-                    contado,
-                    observacionCierre: obsCierreCtrl.text,
-                  );
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  messenger.showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                          'Caja cerrada y sesión finalizada correctamente.'),
-                    ),
-                  );
-                },
+                onPressed: puedeConfirmar
+                    ? () async {
+                        if (!contadoVal.isValid || !obsVal.isValid) return;
+                        await pos.cerrarTurnoYCerrarSesion(
+                          contado,
+                          observacionCierre: obsCierreCtrl.text,
+                        );
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        messenger.showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                                'Caja cerrada y sesión finalizada correctamente.'),
+                          ),
+                        );
+                      }
+                    : null,
                 child: const Text('Confirmar Cierre'),
               ),
             ],
@@ -267,6 +305,9 @@ class _CajaScreenState extends State<CajaScreen> {
         },
       ),
     );
+
+    contadoCtrl.dispose();
+    obsCierreCtrl.dispose();
   }
 
   @override

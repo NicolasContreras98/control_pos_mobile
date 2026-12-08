@@ -25,7 +25,20 @@ class DbService {
 
     return openDatabase(
       path,
-      version: 1,
+      version: 2,
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          try {
+            await db.execute("ALTER TABLE productos ADD COLUMN activo INTEGER NOT NULL DEFAULT 1");
+          } catch (_) {}
+          try {
+            await db.execute("ALTER TABLE roles ADD COLUMN puede_desactivar_productos INTEGER NOT NULL DEFAULT 0");
+          } catch (_) {}
+          try {
+            await db.execute("UPDATE roles SET puede_desactivar_productos = 1 WHERE LOWER(nombre) LIKE '%admin%'");
+          } catch (_) {}
+        }
+      },
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE IF NOT EXISTS roles (
@@ -36,6 +49,7 @@ class DbService {
             puede_anular_ventas INTEGER NOT NULL DEFAULT 0,
             puede_movimientos_caja INTEGER NOT NULL DEFAULT 0,
             puede_editar_productos INTEGER NOT NULL DEFAULT 0,
+            puede_desactivar_productos INTEGER NOT NULL DEFAULT 0,
             puede_ver_historial_cajas INTEGER NOT NULL DEFAULT 0,
             puede_administrar_perfiles INTEGER NOT NULL DEFAULT 0,
             puede_configurar INTEGER NOT NULL DEFAULT 0,
@@ -110,7 +124,8 @@ class DbService {
             precio_venta REAL NOT NULL DEFAULT 0.0,
             stock_actual INTEGER NOT NULL DEFAULT 0,
             stock_minimo INTEGER NOT NULL DEFAULT 3,
-            es_acceso_rapido INTEGER NOT NULL DEFAULT 0
+            es_acceso_rapido INTEGER NOT NULL DEFAULT 0,
+            activo INTEGER NOT NULL DEFAULT 1
           )
         ''');
 
@@ -149,6 +164,7 @@ class DbService {
             'puede_anular_ventas': 1,
             'puede_movimientos_caja': 1,
             'puede_editar_productos': 1,
+            'puede_desactivar_productos': 1,
             'puede_ver_historial_cajas': 1,
             'puede_administrar_perfiles': 1,
             'puede_configurar': 1,
@@ -735,14 +751,24 @@ class DbService {
   Future<List<String>> obtenerCategorias() async {
     final db = await database;
     final rows = await db.rawQuery(
-      "SELECT DISTINCT categoria FROM productos WHERE categoria IS NOT NULL AND TRIM(categoria) != '' ORDER BY categoria ASC",
+      "SELECT DISTINCT categoria FROM productos WHERE COALESCE(activo, 1) = 1 AND categoria IS NOT NULL AND TRIM(categoria) != '' ORDER BY categoria ASC",
     );
     return rows.map((r) => r['categoria'].toString()).toList();
   }
 
+  Future<void> desactivarProducto(int id) async {
+    final db = await database;
+    await db.update(
+      'productos',
+      {'activo': 0, 'es_acceso_rapido': 0},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
   Future<List<Producto>> obtenerAccesosRapidos() async {
     final db = await database;
-    final rows = await db.query('productos', where: 'es_acceso_rapido = 1', orderBy: 'nombre ASC');
+    final rows = await db.query('productos', where: 'COALESCE(activo, 1) = 1 AND es_acceso_rapido = 1', orderBy: 'nombre ASC');
     return rows.map((r) => Producto.fromMap(r)).toList();
   }
 

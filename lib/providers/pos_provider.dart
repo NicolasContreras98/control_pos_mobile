@@ -31,6 +31,7 @@ class PosProvider extends ChangeNotifier {
   bool get puedeAnularVentas => rolActual?.puedeAnularVentas ?? false;
   bool get puedeMovimientosCaja => rolActual?.puedeMovimientosCaja ?? false;
   bool get puedeEditarProductos => rolActual?.puedeEditarProductos ?? false;
+  bool get puedeDesactivarProductos => rolActual?.puedeDesactivarProductos ?? false;
   bool get puedeVerHistorialCajas =>
       rolActual?.puedeVerHistorialCajas ?? false;
   bool get puedeAdministrarPerfiles =>

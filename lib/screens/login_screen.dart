@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../core/db_service.dart';
 import '../core/email_service.dart';
+import '../core/form_validation.dart';
 import '../models/modelos.dart';
 import '../providers/pos_provider.dart';
 import '../widgets/avatar_perfil.dart';
@@ -16,7 +17,8 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _db = DbService.instance;
-  final TextEditingController _emailCtrl = TextEditingController(text: 'admin@kiosco.com');
+  final TextEditingController _emailCtrl =
+      TextEditingController(text: 'admin@kiosco.com');
   final TextEditingController _passCtrl = TextEditingController(text: '1234');
   final FocusNode _passFocus = FocusNode();
 
@@ -39,6 +41,27 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
+  FieldValidationState _validarEmail(String raw,
+      {String validMessage = 'Correo válido'}) {
+    final base = FormRules.validateRequiredText(
+      value: raw,
+      emptyMessage: 'El correo es obligatorio',
+      validMessage: validMessage,
+    );
+    if (!base.isValid) return base;
+    final trimmed = raw.trim();
+    if (!trimmed.contains('@') || !trimmed.contains('.')) {
+      return const FieldValidationState(
+        status: FieldStatus.invalidRed,
+        message: 'Ingresá un correo electrónico válido',
+      );
+    }
+    return FieldValidationState(
+      status: FieldStatus.validGreen,
+      message: validMessage,
+    );
+  }
+
   Future<void> _cargarPerfiles() async {
     final lista = await _db.obtenerUsuarios(soloActivos: true);
     if (!mounted) return;
@@ -51,10 +74,14 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _ingresar() async {
-    final email = _emailCtrl.text.trim();
-    final pass = _passCtrl.text;
-    if (email.isEmpty || pass.isEmpty) {
-      setState(() => _error = 'Completá tu correo y contraseña.');
+    final emailVal = _validarEmail(_emailCtrl.text);
+    final passVal = FormRules.validateRequiredText(
+      value: _passCtrl.text,
+      emptyMessage: 'Ingresá tu contraseña o PIN',
+      validMessage: 'Clave ingresada',
+    );
+    if (!emailVal.isValid || !passVal.isValid) {
+      setState(() => _error = 'Completá un correo válido y tu contraseña.');
       return;
     }
 
@@ -63,7 +90,9 @@ class _LoginScreenState extends State<LoginScreen> {
       _error = null;
     });
 
-    final ok = await context.read<PosProvider>().iniciarSesion(email, pass);
+    final ok = await context
+        .read<PosProvider>()
+        .iniciarSesion(_emailCtrl.text.trim(), _passCtrl.text);
     if (!mounted) return;
 
     if (!ok) {
@@ -93,10 +122,55 @@ class _LoginScreenState extends State<LoginScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
           final scheme = Theme.of(ctx).colorScheme;
+          final emailRecVal = _validarEmail(
+            emailRecCtrl.text,
+            validMessage: 'Correo listo para enviar código',
+          );
+
+          final codigoLimpio = codigoCtrl.text.trim();
+          final codigoVal = codigoLimpio.length == 6 &&
+                  int.tryParse(codigoLimpio) != null
+              ? const FieldValidationState(
+                  status: FieldStatus.validGreen,
+                  message: 'Código de 6 dígitos ingresado',
+                )
+              : const FieldValidationState(
+                  status: FieldStatus.invalidRed,
+                  message: 'Ingresá el código de 6 dígitos',
+                );
+
+          final nuevaVal = nuevaPassCtrl.text.length >= 4
+              ? const FieldValidationState(
+                  status: FieldStatus.validGreen,
+                  message: 'Contraseña válida (mín. 4 caracteres)',
+                )
+              : const FieldValidationState(
+                  status: FieldStatus.invalidRed,
+                  message: 'Mínimo 4 caracteres',
+                );
+
+          final confirmarVal = confirmarPassCtrl.text.isNotEmpty &&
+                  confirmarPassCtrl.text == nuevaPassCtrl.text
+              ? const FieldValidationState(
+                  status: FieldStatus.validGreen,
+                  message: 'Las contraseñas coinciden',
+                )
+              : FieldValidationState(
+                  status: FieldStatus.invalidRed,
+                  message: confirmarPassCtrl.text.isEmpty
+                      ? 'Confirmá la nueva contraseña'
+                      : 'Las contraseñas no coinciden',
+                );
+
+          final puedeEnviarCodigo = emailRecVal.isValid && !enviandoCorreo;
+          final puedeCambiarPass = codigoGenerado != null &&
+              codigoVal.isValid &&
+              nuevaVal.isValid &&
+              confirmarVal.isValid &&
+              !enviandoCorreo;
 
           Future<void> enviarCodigo() async {
-            final email = emailRecCtrl.text.trim().toLowerCase();
-            if (email.isEmpty || !email.contains('@')) {
+            if (!_validarEmail(emailRecCtrl.text).isValid) {
               setDialogState(() {
                 errorModal = 'Ingresá un correo electrónico válido.';
                 infoModal = null;
@@ -104,6 +178,7 @@ class _LoginScreenState extends State<LoginScreen> {
               return;
             }
 
+            final email = emailRecCtrl.text.trim().toLowerCase();
             setDialogState(() {
               enviandoCorreo = true;
               errorModal = null;
@@ -111,6 +186,7 @@ class _LoginScreenState extends State<LoginScreen> {
             });
 
             final usuario = await _db.obtenerUsuarioPorEmail(email);
+            if (!ctx.mounted) return;
             if (usuario == null) {
               setDialogState(() {
                 enviandoCorreo = false;
@@ -161,48 +237,36 @@ class _LoginScreenState extends State<LoginScreen> {
                         TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
                   ),
                   const SizedBox(height: 12),
-                  TextField(
+                  ValidatedFieldBox(
                     controller: emailRecCtrl,
-                    enabled: codigoGenerado == null && !enviandoCorreo,
+                    label: 'Correo electrónico *',
+                    validation: emailRecVal,
+                    readOnly: codigoGenerado != null || enviandoCorreo,
                     keyboardType: TextInputType.emailAddress,
-                    decoration: const InputDecoration(
-                      labelText: 'Correo electrónico',
-                      prefixIcon: Icon(Icons.email_outlined),
-                      border: OutlineInputBorder(),
-                    ),
+                    onChanged: (_) => setDialogState(() => errorModal = null),
                   ),
                   if (codigoGenerado != null) ...[
                     const SizedBox(height: 12),
-                    TextField(
+                    ValidatedFieldBox(
                       controller: codigoCtrl,
+                      label: 'Código de 6 dígitos *',
+                      validation: codigoVal,
                       keyboardType: TextInputType.number,
-                      maxLength: 6,
-                      decoration: const InputDecoration(
-                        labelText: 'Código de 6 dígitos',
-                        prefixIcon: Icon(Icons.pin_outlined),
-                        counterText: '',
-                        border: OutlineInputBorder(),
-                      ),
+                      onChanged: (_) => setDialogState(() => errorModal = null),
                     ),
                     const SizedBox(height: 10),
-                    TextField(
+                    ValidatedFieldBox(
                       controller: nuevaPassCtrl,
-                      obscureText: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Nueva contraseña / PIN',
-                        prefixIcon: Icon(Icons.lock_outline),
-                        border: OutlineInputBorder(),
-                      ),
+                      label: 'Nueva contraseña / PIN *',
+                      validation: nuevaVal,
+                      onChanged: (_) => setDialogState(() => errorModal = null),
                     ),
                     const SizedBox(height: 10),
-                    TextField(
+                    ValidatedFieldBox(
                       controller: confirmarPassCtrl,
-                      obscureText: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Confirmar nueva contraseña',
-                        prefixIcon: Icon(Icons.lock_reset),
-                        border: OutlineInputBorder(),
-                      ),
+                      label: 'Confirmar nueva contraseña *',
+                      validation: confirmarVal,
+                      onChanged: (_) => setDialogState(() => errorModal = null),
                     ),
                     Align(
                       alignment: Alignment.centerRight,
@@ -252,7 +316,7 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
               if (codigoGenerado == null)
                 FilledButton.icon(
-                  onPressed: enviandoCorreo ? null : enviarCodigo,
+                  onPressed: puedeEnviarCodigo ? enviarCodigo : null,
                   icon: enviandoCorreo
                       ? const SizedBox(
                           width: 16,
@@ -264,46 +328,48 @@ class _LoginScreenState extends State<LoginScreen> {
                 )
               else
                 FilledButton(
-                  onPressed: () async {
-                    final codigoIngresado = codigoCtrl.text.trim();
-                    final nueva = nuevaPassCtrl.text;
-                    final confirmar = confirmarPassCtrl.text;
+                  onPressed: puedeCambiarPass
+                      ? () async {
+                          final codigoIngresado = codigoCtrl.text.trim();
+                          final nueva = nuevaPassCtrl.text;
+                          final confirmar = confirmarPassCtrl.text;
 
-                    if (codigoIngresado != codigoGenerado) {
-                      setDialogState(() => errorModal =
-                          'El código ingresado no coincide con el enviado al correo.');
-                      return;
-                    }
-                    if (nueva.length < 4) {
-                      setDialogState(() => errorModal =
-                          'La contraseña debe tener al menos 4 caracteres.');
-                      return;
-                    }
-                    if (nueva != confirmar) {
-                      setDialogState(
-                          () => errorModal = 'Las contraseñas no coinciden.');
-                      return;
-                    }
+                          if (codigoIngresado != codigoGenerado) {
+                            setDialogState(() => errorModal =
+                                'El código ingresado no coincide con el enviado al correo.');
+                            return;
+                          }
+                          if (nueva.length < 4) {
+                            setDialogState(() => errorModal =
+                                'La contraseña debe tener al menos 4 caracteres.');
+                            return;
+                          }
+                          if (nueva != confirmar) {
+                            setDialogState(() => errorModal =
+                                'Las contraseñas no coinciden.');
+                            return;
+                          }
 
-                    final email = emailRecCtrl.text.trim().toLowerCase();
-                    await _db.actualizarPasswordPorEmail(email, nueva);
+                          final email = emailRecCtrl.text.trim().toLowerCase();
+                          await _db.actualizarPasswordPorEmail(email, nueva);
 
-                    if (mounted) {
-                      setState(() {
-                        _emailCtrl.text = email;
-                        _passCtrl.clear();
-                        _error = null;
-                      });
-                    }
-                    await _cargarPerfiles();
-                    if (ctx.mounted) Navigator.pop(ctx);
-                    messenger.showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                            'Contraseña actualizada. Ya podés ingresar con tu nueva clave.'),
-                      ),
-                    );
-                  },
+                          if (mounted) {
+                            setState(() {
+                              _emailCtrl.text = email;
+                              _passCtrl.clear();
+                              _error = null;
+                            });
+                          }
+                          await _cargarPerfiles();
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          messenger.showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                  'Contraseña actualizada. Ya podés ingresar con tu nueva clave.'),
+                            ),
+                          );
+                        }
+                      : null,
                   child: const Text('Cambiar contraseña'),
                 ),
             ],
@@ -311,6 +377,13 @@ class _LoginScreenState extends State<LoginScreen> {
         },
       ),
     );
+
+    Future.delayed(const Duration(milliseconds: 350), () {
+      emailRecCtrl.dispose();
+      codigoCtrl.dispose();
+      nuevaPassCtrl.dispose();
+      confirmarPassCtrl.dispose();
+    });
   }
 
   @override
@@ -319,6 +392,15 @@ class _LoginScreenState extends State<LoginScreen> {
     final mostrarAyudaDefault = _perfilesActivos.any(
       (u) => u.email == 'admin@kiosco.com' && u.password == '1234',
     );
+
+    final emailVal = _validarEmail(_emailCtrl.text);
+    final passVal = FormRules.validateRequiredText(
+      value: _passCtrl.text,
+      emptyMessage: 'Ingresá tu contraseña o PIN',
+      validMessage: 'Clave ingresada',
+    );
+    final puedeIngresar =
+        emailVal.isValid && passVal.isValid && !_validando;
 
     return Scaffold(
       body: SafeArea(
@@ -405,32 +487,25 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ],
               const SizedBox(height: 20),
-              TextField(
+              ValidatedFieldBox(
                 controller: _emailCtrl,
+                label: 'Correo electrónico *',
+                validation: emailVal,
                 keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(
-                  labelText: 'Correo electrónico',
-                  prefixIcon: Icon(Icons.email_outlined),
-                  border: OutlineInputBorder(),
-                ),
+                onChanged: (_) => setState(() => _error = null),
               ),
               const SizedBox(height: 14),
-              TextField(
+              ValidatedFieldBox(
                 controller: _passCtrl,
-                focusNode: _passFocus,
-                obscureText: _ocultarPass,
-                onSubmitted: (_) => _ingresar(),
-                decoration: InputDecoration(
-                  labelText: 'Contraseña / PIN',
-                  prefixIcon: const Icon(Icons.lock_outline),
-                  border: const OutlineInputBorder(),
-                  suffixIcon: IconButton(
-                    icon: Icon(_ocultarPass
-                        ? Icons.visibility_outlined
-                        : Icons.visibility_off_outlined),
-                    onPressed: () =>
-                        setState(() => _ocultarPass = !_ocultarPass),
-                  ),
+                label: 'Contraseña / PIN *',
+                validation: passVal,
+                onChanged: (_) => setState(() => _error = null),
+                suffixIcon: IconButton(
+                  icon: Icon(_ocultarPass
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined),
+                  onPressed: () =>
+                      setState(() => _ocultarPass = !_ocultarPass),
                 ),
               ),
               Align(
@@ -453,7 +528,7 @@ class _LoginScreenState extends State<LoginScreen> {
               SizedBox(
                 height: 54,
                 child: FilledButton.icon(
-                  onPressed: _validando ? null : _ingresar,
+                  onPressed: puedeIngresar ? _ingresar : null,
                   icon: const Icon(Icons.login),
                   label: const Text(
                     'INGRESAR AL SISTEMA',

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:provider/provider.dart';
 import '../core/db_service.dart';
+import '../core/form_validation.dart';
 import '../core/formatters.dart';
 import '../models/modelos.dart';
 import '../providers/pos_provider.dart';
@@ -55,8 +56,79 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
     super.dispose();
   }
 
+  int? _parseEnteroMiles(String raw) {
+    final limpio = raw.replaceAll('.', '').replaceAll(' ', '').trim();
+    if (limpio.isEmpty) return null;
+    return int.tryParse(limpio);
+  }
+
+  String _formatearInputMiles(String raw, {bool permitirDecimales = false}) {
+    final s = raw.replaceAll(' ', '').trim();
+    if (s.isEmpty) return '';
+    if (!permitirDecimales) {
+      final limpio = s.replaceAll('.', '');
+      final n = int.tryParse(limpio);
+      if (n == null) return raw;
+      return _formatearMiles(n);
+    }
+    String parteEntera = s;
+    String? sepDecimal;
+    String parteDecimal = '';
+    final comaIdx = s.lastIndexOf(',');
+    if (comaIdx != -1) {
+      sepDecimal = ',';
+      parteEntera = s.substring(0, comaIdx);
+      parteDecimal = s.substring(comaIdx + 1).replaceAll(RegExp(r'[^0-9]'), '');
+    } else {
+      final partesPunto = s.split('.');
+      if (partesPunto.length == 2 && partesPunto.last.length <= 2 && partesPunto.last.isNotEmpty) {
+        sepDecimal = ',';
+        parteEntera = partesPunto.first;
+        parteDecimal = partesPunto.last.replaceAll(RegExp(r'[^0-9]'), '');
+      }
+    }
+    final limpioEntero = parteEntera.replaceAll('.', '').replaceAll(RegExp(r'[^0-9]'), '');
+    if (limpioEntero.isEmpty) return raw;
+    final nEntero = int.tryParse(limpioEntero);
+    final enteroFormateado = nEntero != null ? _formatearMiles(nEntero) : limpioEntero;
+    if (sepDecimal != null) {
+      return '$enteroFormateado,$parteDecimal';
+    }
+    return enteroFormateado;
+  }
+
+  String _formatearMiles(num valor, {int decimales = 0}) {
+    final negativo = valor < 0;
+    final absVal = valor.abs();
+    final fijo = decimales > 0
+        ? absVal.toStringAsFixed(decimales)
+        : absVal.round().toString();
+    final partes = fijo.split('.');
+    final entero = partes[0];
+    final buf = StringBuffer();
+    for (int i = 0; i < entero.length; i++) {
+      if (i > 0 && (entero.length - i) % 3 == 0) {
+        buf.write('.');
+      }
+      buf.write(entero[i]);
+    }
+    var res = buf.toString();
+    if (decimales > 0 && partes.length > 1) {
+      res = '$res,${partes[1]}';
+    }
+    return negativo ? '-$res' : res;
+  }
+
   double? _parseDecimal(String texto) {
-    final limpio = texto.trim().replaceAll(',', '.');
+    var limpio = texto.trim().replaceAll(' ', '');
+    if (limpio.isEmpty) return null;
+    if (limpio.contains(',') && limpio.contains('.')) {
+      limpio = limpio.replaceAll('.', '').replaceAll(',', '.');
+    } else if (limpio.contains(',')) {
+      limpio = limpio.replaceAll(',', '.');
+    } else if (RegExp(r'^\d{1,3}(\.\d{3})+$').hasMatch(limpio)) {
+      limpio = limpio.replaceAll('.', '');
+    }
     return double.tryParse(limpio);
   }
 
@@ -148,6 +220,78 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
     return detectado;
   }
 
+  Future<Producto?> _buscarDuplicadoCodigo(
+    String codigo, {
+    int? excluirId,
+  }) async {
+    final limpio = codigo.trim().toLowerCase();
+    if (limpio.isEmpty) return null;
+    final encontrados = await _db.buscarProductos(query: codigo.trim());
+    for (final p in encontrados) {
+      if (excluirId != null && p.id == excluirId) continue;
+      if ((p.codigoBarras ?? '').trim().toLowerCase() == limpio) {
+        return p;
+      }
+    }
+    return null;
+  }
+
+  bool _estaEnCarrito(PosProvider pos, Producto producto) {
+    return pos.carrito.any((item) =>
+        (producto.id != null && item.producto.id == producto.id) ||
+        item.producto.nombre.trim().toLowerCase() ==
+            producto.nombre.trim().toLowerCase());
+  }
+
+  void _mostrarBloqueoCarrito(String accion) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'No podés  un producto que está en el carrito. Quitálo primero.',
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _confirmarDesactivarProducto(Producto p) async {
+    final pos = context.read<PosProvider>();
+    if (!pos.puedeDesactivarProductos) return;
+    if (_estaEnCarrito(pos, p)) {
+      _mostrarBloqueoCarrito('desactivar');
+      return;
+    }
+    if (p.id == null) return;
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Desactivar producto'),
+        content: Text(
+          '¿Querés desactivar ""? No aparecerá para vender ni en el catálogo activo, pero se conserva el historial.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Desactivar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmar != true || !mounted) return;
+    if (_estaEnCarrito(pos, p)) {
+      _mostrarBloqueoCarrito('desactivar');
+      return;
+    }
+    await _db.desactivarProducto(p.id!);
+    await pos.refrescarAccesosRapidos();
+    await _cargarCatalogo(reiniciarPagina: false);
+  }
+
   Future<void> _abrirFormularioProducto([Producto? existente]) async {
     final codigoCtrl =
         TextEditingController(text: existente?.codigoBarras ?? '');
@@ -156,33 +300,55 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
         TextEditingController(text: existente?.categoria ?? 'General');
     final costoCtrl = TextEditingController(
         text: existente != null && existente.precioCosto > 0
-            ? existente.precioCosto.toStringAsFixed(2)
+            ? _formatearMiles(existente.precioCosto, decimales: 2)
             : '');
     final ventaCtrl = TextEditingController(
-        text: existente != null ? existente.precioVenta.toStringAsFixed(2) : '');
+        text: existente != null
+            ? _formatearMiles(existente.precioVenta, decimales: 2)
+            : '');
     final stockCtrl = TextEditingController(
-        text: (existente?.stockActual ?? 10).toString());
-    final minCtrl =
-        TextEditingController(text: (existente?.stockMinimo ?? 3).toString());
+        text: _formatearMiles(existente?.stockActual ?? 10));
+    final minCtrl = TextEditingController(
+        text: _formatearMiles(existente?.stockMinimo ?? 3));
     bool esRapido = existente?.esAccesoRapido ?? false;
+    bool ventaEditadaManual = existente != null;
+    Producto? codigoDuplicado;
+    int codigoCheckSeq = 0;
 
-    final rubrosSugeridos = [
-  'Bebidas',
-  'Alcohólicas',
-  'Lácteos y Refrigerados',
-  'Panadería y Pastelería',
-  'Golosinas y Snacks',
-  'Despensa Seca',
-  'Desayuno y Merienda',
-  'Congelados',
-  'Limpieza',
-  'Higiene y Cuidado Personal',
-  'Kiosco y Tabaco',
-  'Mascotas',
-  'General',
-];
+    final todasCategorias = <String>{
+      ..._categorias.where((c) => c.trim().isNotEmpty && c.trim() != 'Todas'),
+      if ((existente?.categoria ?? '').trim().isNotEmpty) existente!.categoria.trim(),
+      'Bebidas',
+      'Alcohólicas',
+      'Lácteos y Refrigerados',
+      'Panadería y Pastelería',
+      'Golosinas y Snacks',
+      'Despensa Seca',
+      'Desayuno y Merienda',
+      'Congelados',
+      'Limpieza',
+      'Higiene y Cuidado Personal',
+      'Kiosco y Tabaco',
+      'Mascotas',
+      'General',
+    }.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
 
     final pos = context.read<PosProvider>();
+
+    Future<Producto?> consultarDuplicado(String rawCodigo) async {
+      final seq = ++codigoCheckSeq;
+      final limpio = rawCodigo.trim();
+      if (limpio.isEmpty) return null;
+      final dup = await _buscarDuplicadoCodigo(limpio, excluirId: existente?.id);
+      if (seq != codigoCheckSeq) return codigoDuplicado;
+      return dup;
+    }
+
+    if ((existente?.codigoBarras ?? '').trim().isNotEmpty) {
+      codigoDuplicado = await consultarDuplicado(existente!.codigoBarras!);
+      if (!mounted) return;
+    }
 
     await showModalBottomSheet(
       context: context,
@@ -192,184 +358,364 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
-          padding: EdgeInsets.only(
-            left: 20,
-            right: 20,
-            top: 20,
-            bottom: (MediaQuery.viewInsetsOf(ctx).bottom > 0
-                    ? MediaQuery.viewInsetsOf(ctx).bottom
-                    : MediaQuery.viewPaddingOf(ctx).bottom) +
-                20,
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  existente == null ? 'Nuevo Producto' : 'Editar Producto',
-                  style: const TextStyle(
-                      fontSize: 20, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: codigoCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Código de barras (opcional)',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton.filledTonal(
-                      tooltip: 'Escanear con cámara',
-                      onPressed: () async {
-                        final code = await _escanearCodigoUnico();
-                        if (code != null) {
-                          setModalState(() => codigoCtrl.text = code);
-                        }
-                      },
-                      icon: const Icon(Icons.qr_code_scanner),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: nombreCtrl,
-                  textCapitalization: TextCapitalization.sentences,
-                  decoration: const InputDecoration(
-                    labelText: 'Nombre del producto *',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: catCtrl,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(
-                    labelText: 'Rubro / Categoría',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  children: rubrosSugeridos
-                      .map((r) => ActionChip(
-                            label: Text(r),
-                            onPressed: () =>
-                                setModalState(() => catCtrl.text = r),
-                          ))
-                      .toList(),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: costoCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true),
-                        decoration: const InputDecoration(
-                          labelText: 'Precio Costo (\$)',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: ventaCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true),
-                        decoration: const InputDecoration(
-                          labelText: 'Precio Venta (\$) *',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: stockCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Stock actual',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: minCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Alerta stock mín.',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Acceso rápido en caja'),
-                  subtitle:
-                      const Text('Aparece como botón directo al vender'),
-                  value: esRapido,
-                  onChanged: (v) => setModalState(() => esRapido = v),
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  height: 50,
-                  child: FilledButton(
-                    onPressed: () async {
-                      final nombre = nombreCtrl.text.trim();
-                      final venta = _parseDecimal(ventaCtrl.text);
-                      if (nombre.isEmpty || venta == null || venta <= 0) {
-                        return;
-                      }
+        builder: (ctx, setModalState) {
+          final nombreVal = FormRules.validateRequiredText(
+            value: nombreCtrl.text,
+            emptyMessage: 'El nombre del producto es obligatorio',
+            validMessage: 'Nombre válido',
+          );
 
-                      final prod = Producto(
-                        id: existente?.id,
-                        codigoBarras: codigoCtrl.text.trim(),
-                        nombre: nombre,
-                        categoria: catCtrl.text.trim().isEmpty
-                            ? 'General'
-                            : catCtrl.text.trim(),
-                        precioCosto: _parseDecimal(costoCtrl.text) ?? 0,
-                        precioVenta: venta,
-                        stockActual: int.tryParse(stockCtrl.text.trim()) ?? 0,
-                        stockMinimo: int.tryParse(minCtrl.text.trim()) ?? 3,
-                        esAccesoRapido: esRapido,
-                      );
+          final ventaParsed = _parseDecimal(ventaCtrl.text);
+          final ventaRawNorm = ventaCtrl.text.trim().isEmpty
+              ? ''
+              : ((ventaParsed != null && ventaParsed > 0)
+                  ? ventaParsed.toStringAsFixed(ventaParsed.truncateToDouble() == ventaParsed ? 0 : 2)
+                  : '0');
+          final ventaVal = FormRules.validatePositivePrice(
+            rawValue: ventaRawNorm,
+            forceInvalidInitially:
+                existente == null && ventaCtrl.text.trim().isEmpty,
+            invalidMessage: 'Ingresá un precio de venta mayor a 0',
+            validMessage: 'Precio válido',
+          );
 
-                      await _db.guardarProducto(prod);
-                      await pos.refrescarAccesosRapidos();
-                      if (ctx.mounted) Navigator.pop(ctx);
-                    },
-                    child: const Text('GUARDAR PRODUCTO',
-                        style: TextStyle(fontWeight: FontWeight.bold)),
-                  ),
-                ),
-              ],
+          final costoParsed = _parseDecimal(costoCtrl.text);
+          final costoRawNorm = costoCtrl.text.trim().isEmpty
+              ? ''
+              : ((costoParsed != null && costoParsed > 0)
+                  ? costoParsed.toStringAsFixed(costoParsed.truncateToDouble() == costoParsed ? 0 : 2)
+                  : '0');
+          final costoVal = costoCtrl.text.trim().isEmpty
+              ? const FieldValidationState(
+                  status: FieldStatus.validGreen,
+                  message: 'Opcional (se tomará \$0)',
+                )
+              : FormRules.validatePositivePrice(
+                  rawValue: costoRawNorm,
+                  invalidMessage: 'Ingresá un costo válido mayor a 0',
+                  validMessage: 'Costo válido',
+                );
+
+          final stockParsed = _parseEnteroMiles(stockCtrl.text);
+          final stockRawNorm = stockCtrl.text.trim().isEmpty
+              ? ''
+              : ((stockParsed != null && stockParsed >= 0)
+                  ? stockParsed.toString()
+                  : '-1');
+          final stockVal = FormRules.validateNonNegativeInt(
+            rawValue: stockRawNorm,
+            invalidMessage: 'Ingresá un stock entero válido (0 o mayor)',
+            validMessage: 'Stock válido',
+          );
+
+          final minParsed = _parseEnteroMiles(minCtrl.text);
+          final minRawNorm = minCtrl.text.trim().isEmpty
+              ? ''
+              : ((minParsed != null && minParsed >= 0)
+                  ? minParsed.toString()
+                  : '-1');
+          final minVal = FormRules.validateNonNegativeInt(
+            rawValue: minRawNorm,
+            invalidMessage: 'Ingresá un mínimo entero válido (0 o mayor)',
+            validMessage: 'Mínimo válido',
+          );
+
+          final codigoLimpio = codigoCtrl.text.trim();
+          final codigoValido = codigoDuplicado == null;
+
+          final catEfectiva =
+              catCtrl.text.trim().isEmpty ? 'General' : catCtrl.text.trim();
+          final costoEfectivo = _parseDecimal(costoCtrl.text) ?? 0;
+          final stockEfectivo = _parseEnteroMiles(stockCtrl.text) ?? 0;
+          final minEfectivo = _parseEnteroMiles(minCtrl.text) ?? 3;
+
+          final hayCambios = existente == null
+              ? true
+              : (codigoLimpio != (existente.codigoBarras ?? '').trim() ||
+                  nombreCtrl.text.trim() != existente.nombre.trim() ||
+                  catEfectiva != existente.categoria.trim() ||
+                  costoEfectivo != existente.precioCosto ||
+                  (ventaParsed ?? -1) != existente.precioVenta ||
+                  stockEfectivo != existente.stockActual ||
+                  minEfectivo != existente.stockMinimo ||
+                  esRapido != existente.esAccesoRapido);
+
+          final puedeGuardar = nombreVal.isValid &&
+              ventaVal.isValid &&
+              costoVal.isValid &&
+              stockVal.isValid &&
+              minVal.isValid &&
+              codigoValido &&
+              hayCambios;
+
+          return Padding(
+            padding: EdgeInsets.only(
+              left: 20,
+              right: 20,
+              top: 20,
+              bottom: (MediaQuery.viewInsetsOf(ctx).bottom > 0
+                      ? MediaQuery.viewInsetsOf(ctx).bottom
+                      : MediaQuery.viewPaddingOf(ctx).bottom) +
+                  20,
             ),
-          ),
-        ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    existente == null ? 'Nuevo Producto' : 'Editar Producto',
+                    style: const TextStyle(
+                        fontSize: 20, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: codigoCtrl,
+                          onChanged: (v) async {
+                            setModalState(() {});
+                            final dup = await consultarDuplicado(v);
+                            if (ctx.mounted) {
+                              setModalState(() => codigoDuplicado = dup);
+                            }
+                          },
+                          decoration: InputDecoration(
+                            labelText: 'Código de barras (opcional)',
+                            helperText: codigoDuplicado != null
+                                ? 'Ya lo usa: ${codigoDuplicado!.nombre}'
+                                : (codigoLimpio.isEmpty
+                                    ? 'Opcional'
+                                    : 'Código disponible'),
+                            helperStyle: TextStyle(
+                              color: codigoDuplicado != null
+                                  ? Colors.red.shade600
+                                  : (codigoLimpio.isEmpty
+                                      ? null
+                                      : Colors.green.shade600),
+                              fontWeight: codigoDuplicado != null
+                                  ? FontWeight.w600
+                                  : FontWeight.normal,
+                            ),
+                            enabledBorder: codigoDuplicado != null
+                                ? OutlineInputBorder(
+                                    borderSide: BorderSide(
+                                        color: Colors.red.shade600, width: 1.8),
+                                    borderRadius: BorderRadius.circular(10),
+                                  )
+                                : null,
+                            focusedBorder: codigoDuplicado != null
+                                ? OutlineInputBorder(
+                                    borderSide: BorderSide(
+                                        color: Colors.red.shade600, width: 2.4),
+                                    borderRadius: BorderRadius.circular(10),
+                                  )
+                                : null,
+                            border: const OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton.filledTonal(
+                        tooltip: 'Escanear con cámara',
+                        onPressed: () async {
+                          final code = await _escanearCodigoUnico();
+                          if (code == null) return;
+                          codigoCtrl.text = code;
+                          final dup = await consultarDuplicado(code);
+                          if (!ctx.mounted) return;
+                          setModalState(() => codigoDuplicado = dup);
+                        },
+                        icon: const Icon(Icons.qr_code_scanner),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  ValidatedFieldBox(
+                    controller: nombreCtrl,
+                    label: 'Nombre del producto *',
+                    validation: nombreVal,
+                    onChanged: (_) => setModalState(() {}),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: catCtrl,
+                    textCapitalization: TextCapitalization.words,
+                    onChanged: (_) => setModalState(() {}),
+                    decoration: const InputDecoration(
+                      labelText: 'Rubro / Categoría',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: todasCategorias
+                        .map((r) => ChoiceChip(
+                              label: Text(r, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              selected: catCtrl.text.trim().toLowerCase() == r.toLowerCase(),
+                              onSelected: (_) =>
+                                  setModalState(() => catCtrl.text = r),
+                            ))
+                        .toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: costoCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          onChanged: (v) {
+                            final fmt = _formatearInputMiles(v, permitirDecimales: true);
+                            if (fmt != v) {
+                              costoCtrl.value = TextEditingValue(
+                                text: fmt,
+                                selection: TextSelection.collapsed(offset: fmt.length),
+                              );
+                            }
+                            final costoNum = _parseDecimal(costoCtrl.text);
+                            if (!ventaEditadaManual && costoNum != null && costoNum > 0) {
+                              final sugerida = (costoNum * 1.30).round();
+                              ventaCtrl.text = _formatearMiles(sugerida);
+                            }
+                            setModalState(() {});
+                          },
+                          decoration: InputDecoration(
+                            labelText: 'Costo (\$)',
+                            helperText: costoVal.message,
+                            border: const OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ValidatedFieldBox(
+                          controller: ventaCtrl,
+                          label: 'Venta (\$) *',
+                          validation: ventaVal,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          onChanged: (_) {
+                            ventaEditadaManual = true;
+                            setModalState(() {});
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: stockCtrl,
+                          keyboardType: TextInputType.number,
+                          onChanged: (v) {
+                            final fmt = _formatearInputMiles(v, permitirDecimales: false);
+                            if (fmt != v) {
+                              stockCtrl.value = TextEditingValue(
+                                text: fmt,
+                                selection: TextSelection.collapsed(offset: fmt.length),
+                              );
+                            }
+                            setModalState(() {});
+                          },
+                          decoration: InputDecoration(
+                            labelText: 'Stock actual',
+                            helperText: stockVal.message,
+                            border: const OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: minCtrl,
+                          keyboardType: TextInputType.number,
+                          onChanged: (v) {
+                            final fmt = _formatearInputMiles(v, permitirDecimales: false);
+                            if (fmt != v) {
+                              minCtrl.value = TextEditingValue(
+                                text: fmt,
+                                selection: TextSelection.collapsed(offset: fmt.length),
+                              );
+                            }
+                            setModalState(() {});
+                          },
+                          decoration: InputDecoration(
+                            labelText: 'Mínimo',
+                            helperText: minVal.message,
+                            border: const OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Acceso rápido en caja'),
+                    subtitle:
+                        const Text('Aparece como botón directo al vender'),
+                    value: esRapido,
+                    onChanged: (v) => setModalState(() => esRapido = v),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    height: 50,
+                    child: FilledButton(
+                      onPressed: puedeGuardar
+                          ? () async {
+                              final nombre = nombreCtrl.text.trim();
+                              final venta = _parseDecimal(ventaCtrl.text);
+                              if (nombre.isEmpty ||
+                                  venta == null ||
+                                  venta <= 0 ||
+                                  codigoDuplicado != null) {
+                                return;
+                              }
+
+                              final prod = Producto(
+                                id: existente?.id,
+                                codigoBarras: codigoCtrl.text.trim(),
+                                nombre: nombre,
+                                categoria: catCtrl.text.trim().isEmpty
+                                    ? 'General'
+                                    : catCtrl.text.trim(),
+                                precioCosto: _parseDecimal(costoCtrl.text) ?? 0,
+                                precioVenta: venta,
+                                stockActual:
+                                    _parseEnteroMiles(stockCtrl.text) ?? 0,
+                                stockMinimo:
+                                    _parseEnteroMiles(minCtrl.text) ?? 3,
+                                esAccesoRapido: esRapido,
+                              );
+
+                              await _db.guardarProducto(prod);
+                              await pos.refrescarAccesosRapidos();
+                              if (ctx.mounted) Navigator.pop(ctx);
+                            }
+                          : null,
+                      child: const Text('GUARDAR PRODUCTO',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
 
+    // Controllers locales liberados al desmontar el modal sin disparar _dependents.isEmpty
     await _cargarCatalogo(reiniciarPagina: false);
   }
 
@@ -387,87 +733,104 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
     await showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Aumento Masivo por Rubro'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                DropdownButtonFormField<String>(
-                  initialValue: catElegida,
-                  decoration: const InputDecoration(
-                    labelText: 'Rubro a actualizar',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: cats
-                      .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setDialogState(() => catElegida = v);
-                  },
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: pctCtrl,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(
-                    labelText: 'Porcentaje de aumento (%)',
-                    suffixText: '%',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                const Text('Redondeo de precio:',
-                    style: TextStyle(fontWeight: FontWeight.w600)),
-                const SizedBox(height: 6),
-                SegmentedButton<int>(
-                  segments: const [
-                    ButtonSegment(value: 0, label: Text('Exacto')),
-                    ButtonSegment(value: 1, label: Text('\$1')),
-                    ButtonSegment(value: 50, label: Text('\$50')),
-                    ButtonSegment(value: 100, label: Text('\$100')),
-                  ],
-                  selected: {multiplo},
-                  onSelectionChanged: (s) =>
-                      setDialogState(() => multiplo = s.first),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                final pct = _parseDecimal(pctCtrl.text);
-                if (pct == null || pct == 0) return;
+        builder: (ctx, setDialogState) {
+          final pctParsed = _parseDecimal(pctCtrl.text);
+          final pctValido = pctParsed != null && pctParsed != 0;
 
-                final cant = await _db.aumentoMasivo(
-                  categoria: catElegida,
-                  porcentaje: pct,
-                  multiploRedondeo: multiplo.toDouble(),
-                );
-                await pos.refrescarAccesosRapidos();
-                if (ctx.mounted) Navigator.pop(ctx);
-
-                messenger.showSnackBar(
-                  SnackBar(
-                    content: Text(
-                        'Se actualizaron $cant productos de $catElegida (+$pct%)'),
+          return AlertDialog(
+            title: const Text('Aumento Masivo por Rubro'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  DropdownButtonFormField<String>(
+                    initialValue: catElegida,
+                    decoration: const InputDecoration(
+                      labelText: 'Rubro a actualizar',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: cats
+                        .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setDialogState(() => catElegida = v);
+                    },
                   ),
-                );
-              },
-              child: const Text('Aplicar Aumento'),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: pctCtrl,
+                    onChanged: (_) => setDialogState(() {}),
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText: 'Porcentaje de aumento (%)',
+                      suffixText: '%',
+                      helperText: pctValido
+                          ? 'Porcentaje válido'
+                          : 'Ingresá un porcentaje distinto de 0',
+                      helperStyle: TextStyle(
+                        color: pctValido
+                            ? Colors.green.shade600
+                            : Colors.red.shade600,
+                      ),
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text('Redondeo de precio:',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 6),
+                  SegmentedButton<int>(
+                    segments: const [
+                      ButtonSegment(value: 0, label: Text('Exacto')),
+                      ButtonSegment(value: 1, label: Text('\$1')),
+                      ButtonSegment(value: 50, label: Text('\$50')),
+                      ButtonSegment(value: 100, label: Text('\$100')),
+                    ],
+                    selected: {multiplo},
+                    onSelectionChanged: (s) =>
+                        setDialogState(() => multiplo = s.first),
+                  ),
+                ],
+              ),
             ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancelar'),
+              ),
+              FilledButton(
+                onPressed: pctValido
+                    ? () async {
+                        final pct = _parseDecimal(pctCtrl.text);
+                        if (pct == null || pct == 0) return;
+
+                        final cant = await _db.aumentoMasivo(
+                          categoria: catElegida,
+                          porcentaje: pct,
+                          multiploRedondeo: multiplo.toDouble(),
+                        );
+                        await pos.refrescarAccesosRapidos();
+                        if (ctx.mounted) Navigator.pop(ctx);
+
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text(
+                                'Se actualizaron $cant productos de $catElegida (+$pct%)'),
+                          ),
+                        );
+                      }
+                    : null,
+                child: const Text('Aplicar Aumento'),
+              ),
+            ],
+          );
+        },
       ),
     );
 
+    pctCtrl.dispose();
     await _cargarCatalogo(reiniciarPagina: false);
   }
 
@@ -480,7 +843,9 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final puedeEditar = context.watch<PosProvider>().puedeEditarProductos;
+    final posState = context.watch<PosProvider>();
+    final puedeEditar = posState.puedeEditarProductos;
+    final puedeDesactivar = posState.puedeDesactivarProductos;
     final paginaItems = _productosPagina;
     final scheme = Theme.of(context).colorScheme;
 
@@ -499,7 +864,8 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
             maxLines: 1,
             softWrap: false,
           ),
-        ),        actions: [
+        ),
+        actions: [
           if (puedeEditar) ...[
             TextButton.icon(
               onPressed: _abrirAumentoMasivo,
@@ -630,13 +996,24 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
                                       : FontWeight.normal,
                                 ),
                               ),
-                              trailing: Text(
-                                Formatters.pesos(p.precioVenta),
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w900,
-                                  color: scheme.primary,
-                                ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    Formatters.pesos(p.precioVenta),
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w900,
+                                      color: scheme.primary,
+                                    ),
+                                  ),
+                                  if (puedeDesactivar)
+                                    IconButton(
+                                      tooltip: 'Desactivar producto',
+                                      icon: const Icon(Icons.block),
+                                      onPressed: () => _confirmarDesactivarProducto(p),
+                                    ),
+                                ],
                               ),
                             ),
                           );

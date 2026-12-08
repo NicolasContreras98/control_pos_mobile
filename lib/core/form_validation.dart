@@ -1,7 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
-enum FieldStatus { invalidRed, validGreen }
+enum FieldStatus { neutral, invalidRed, validGreen }
 
 class FieldValidationState {
   final FieldStatus status;

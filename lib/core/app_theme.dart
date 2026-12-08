@@ -14,12 +14,13 @@ class AccentPreset {
 }
 
 class AppTheme {
-  static const int defaultAccentValue = 0xFF2E7D32;
+  static const int defaultAccentValue = 0xFFE65100;
 
   static const List<AccentPreset> accentPresets = [
     AccentPreset(id: 'rojo_rubi', nombre: 'Rojo Rubí', color: Color(0xFFB71C1C)),
     AccentPreset(id: 'carmesi', nombre: 'Rojo Carmesí', color: Color(0xFFD32F2F)),
     AccentPreset(id: 'coral', nombre: 'Coral Intenso', color: Color(0xFFE64A19)),
+    AccentPreset(id: 'naranja_bermellon', nombre: 'Naranja Bermellón', color: Color(0xFFE65100)),
     AccentPreset(id: 'naranja', nombre: 'Naranja Vibrante', color: Color(0xFFEF6C00)),
     AccentPreset(id: 'ambar', nombre: 'Ámbar', color: Color(0xFFF57F17)),
     AccentPreset(id: 'amarillo_oro', nombre: 'Amarillo Oro', color: Color(0xFFFBC02D)),

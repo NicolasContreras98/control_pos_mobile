@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../core/feedback_service.dart';
 import '../core/formatters.dart';
+import '../core/form_validation.dart';
 import '../models/modelos.dart';
 import '../providers/pos_provider.dart';
 
@@ -416,6 +417,25 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
           final venta = _parseDecimal(ventaCtrl.text) ?? 0;
           final gananciaUnit = venta - costo;
 
+          final nombreVal = FormRules.validateRequiredText(
+            value: nombreCtrl.text,
+            emptyMessage: 'El nombre es obligatorio',
+            validMessage: 'Nombre válido',
+          );
+          final ventaVal = FormRules.validatePositivePrice(
+            rawValue: ventaCtrl.text,
+            forceInvalidInitially: ventaCtrl.text.trim().isEmpty,
+            invalidMessage: 'Ingresá un precio de venta mayor a 0',
+            validMessage: 'Precio de venta válido',
+          );
+          final stockVal = FormRules.validateNonNegativeInt(
+            rawValue: stockCtrl.text,
+            invalidMessage: 'Ingresá un stock inicial válido (0 o más)',
+            validMessage: 'Stock inicial válido',
+          );
+          final puedeGuardar =
+              nombreVal.isValid && ventaVal.isValid && stockVal.isValid;
+
           return AlertDialog(
             title: const Text('Producto nuevo'),
             content: SingleChildScrollView(
@@ -442,18 +462,15 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  TextField(
+                  ValidatedFieldBox(
                     controller: nombreCtrl,
-                    autofocus: true,
-                    textCapitalization: TextCapitalization.sentences,
-                    decoration: const InputDecoration(
-                      labelText: 'Nombre del producto *',
-                      hintText: 'Ej: Coca Cola 500ml',
-                      border: OutlineInputBorder(),
-                    ),
+                    label: 'Nombre del producto *',
+                    validation: nombreVal,
+                    onChanged: (_) => setDialogState(() => errorMsg = null),
                   ),
                   const SizedBox(height: 10),
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
                         child: TextField(
@@ -470,16 +487,15 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: TextField(
+                        child: ValidatedFieldBox(
                           controller: ventaCtrl,
+                          label: 'Precio Venta (\$) *',
+                          validation: ventaVal,
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
-                          onChanged: (_) => setDialogState(() {}),
-                          decoration: const InputDecoration(
-                            labelText: 'Precio Venta (\$) *',
-                            border: OutlineInputBorder(),
-                          ),
+                          onChanged: (_) =>
+                              setDialogState(() => errorMsg = null),
                         ),
                       ),
                     ],
@@ -499,15 +515,16 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                   ],
                   const SizedBox(height: 10),
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
-                        child: TextField(
+                        child: ValidatedFieldBox(
                           controller: stockCtrl,
+                          label: 'Stock inicial *',
+                          validation: stockVal,
                           keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Stock inicial *',
-                            border: OutlineInputBorder(),
-                          ),
+                          onChanged: (_) =>
+                              setDialogState(() => errorMsg = null),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -580,46 +597,33 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                 child: const Text('Cancelar'),
               ),
               FilledButton(
-                onPressed: () async {
-                  final nombre = nombreCtrl.text.trim();
-                  final precioVenta = _parseDecimal(ventaCtrl.text);
-                  final precioCosto = _parseDecimal(costoCtrl.text) ?? 0;
-                  final stockActual = int.tryParse(stockCtrl.text.trim());
-                  final stockMinimo = int.tryParse(minCtrl.text.trim()) ?? 3;
+                onPressed: puedeGuardar
+                    ? () async {
+                        final nombre = nombreCtrl.text.trim();
+                        final precioVenta = _parseDecimal(ventaCtrl.text)!;
+                        final precioCosto = _parseDecimal(costoCtrl.text) ?? 0;
+                        final stockActual =
+                            int.parse(stockCtrl.text.trim());
+                        final stockMinimo =
+                            int.tryParse(minCtrl.text.trim()) ?? 3;
 
-                  if (nombre.isEmpty) {
-                    setDialogState(() => errorMsg = 'Ingresá el nombre.');
-                    return;
-                  }
-                  if (precioVenta == null || precioVenta <= 0) {
-                    setDialogState(
-                      () => errorMsg = 'Ingresá un precio de venta válido.',
-                    );
-                    return;
-                  }
-                  if (stockActual == null || stockActual < 1) {
-                    setDialogState(
-                      () => errorMsg = 'El stock inicial debe ser al menos 1.',
-                    );
-                    return;
-                  }
-
-                  await context.read<PosProvider>().crearProductoRapido(
-                        Producto(
-                          codigoBarras: codigo,
-                          nombre: nombre,
-                          categoria: catCtrl.text.trim().isEmpty
-                              ? 'General'
-                              : catCtrl.text.trim(),
-                          precioCosto: precioCosto,
-                          precioVenta: precioVenta,
-                          stockActual: stockActual,
-                          stockMinimo: stockMinimo,
-                          esAccesoRapido: esRapido,
-                        ),
-                      );
-                  if (ctx.mounted) Navigator.pop(ctx);
-                },
+                        await context.read<PosProvider>().crearProductoRapido(
+                              Producto(
+                                codigoBarras: codigo,
+                                nombre: nombre,
+                                categoria: catCtrl.text.trim().isEmpty
+                                    ? 'General'
+                                    : catCtrl.text.trim(),
+                                precioCosto: precioCosto,
+                                precioVenta: precioVenta,
+                                stockActual: stockActual,
+                                stockMinimo: stockMinimo,
+                                esAccesoRapido: esRapido,
+                              ),
+                            );
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      }
+                    : null,
                 child: const Text('Guardar y Sumar'),
               ),
             ],
@@ -627,6 +631,14 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
         },
       ),
     );
+    Future.delayed(const Duration(milliseconds: 350), () {
+      nombreCtrl.dispose();
+      costoCtrl.dispose();
+      ventaCtrl.dispose();
+      stockCtrl.dispose();
+      minCtrl.dispose();
+      catCtrl.dispose();
+    });
 
     if (mounted) {
       setState(() {
@@ -668,9 +680,38 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
             final pagaCon = _parseDecimal(pagaConCtrl.text) ?? total;
-            final vuelto = (pagaCon - total) > 0 ? (pagaCon - total) : 0.0;
-            final mixtoEf = _parseDecimal(mixtoEfectivoCtrl.text) ?? 0.0;
-            final mixtoTr = (total - mixtoEf) > 0 ? (total - mixtoEf) : 0.0;
+                        final mixtoEf = _parseDecimal(mixtoEfectivoCtrl.text) ?? 0.0;
+            
+            final parsedPaga = _parseDecimal(pagaConCtrl.text);
+            final pagaVal = parsedPaga != null && parsedPaga >= total
+                ? const FieldValidationState(
+                    status: FieldStatus.validGreen,
+                    message: 'Pago suficiente',
+                  )
+                : const FieldValidationState(
+                    status: FieldStatus.invalidRed,
+                    message: 'El monto debe ser igual o mayor al total',
+                  );
+
+            final parsedMixto = _parseDecimal(mixtoEfectivoCtrl.text);
+            final mixtoVal = parsedMixto != null &&
+                    parsedMixto > 0 &&
+                    parsedMixto < total
+                ? const FieldValidationState(
+                    status: FieldStatus.validGreen,
+                    message: 'Monto parcial válido',
+                  )
+                : const FieldValidationState(
+                    status: FieldStatus.invalidRed,
+                    message: 'Ingresá un monto mayor a 0 y menor al total',
+                  );
+
+            final puedeConfirmarCobro = metodo == 'TRANSFERENCIA' ||
+                (metodo == 'EFECTIVO' && pagaVal.isValid) ||
+                (metodo == 'MIXTO' && mixtoVal.isValid);
+
+            final vueltoActual = (pagaCon - total) > 0 ? (pagaCon - total) : 0.0;
+            final mixtoTrActual = (total - mixtoEf) > 0 ? (total - mixtoEf) : 0.0;
 
             final tecladoBottom = MediaQuery.viewInsetsOf(ctx).bottom;
             final barraSistemaBottom = MediaQuery.viewPaddingOf(ctx).bottom;
@@ -761,16 +802,14 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                       ],
                     ),
                     const SizedBox(height: 10),
-                    TextField(
+                    ValidatedFieldBox(
                       controller: pagaConCtrl,
+                      label: 'Cliente paga con (\$)',
+                      validation: pagaVal,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
                       onChanged: (_) => setModalState(() {}),
-                      decoration: const InputDecoration(
-                        labelText: 'Cliente paga con (\$)',
-                        border: OutlineInputBorder(),
-                      ),
                     ),
                     const SizedBox(height: 12),
                     Container(
@@ -791,7 +830,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                             ),
                           ),
                           Text(
-                            Formatters.pesos(vuelto),
+                            Formatters.pesos(vueltoActual),
                             style: const TextStyle(
                               fontSize: 22,
                               fontWeight: FontWeight.bold,
@@ -802,21 +841,18 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                     ),
                   ],
                   if (metodo == 'MIXTO') ...[
-                    TextField(
+                    ValidatedFieldBox(
                       controller: mixtoEfectivoCtrl,
-                      autofocus: true,
+                      label: 'Monto en Efectivo (\$)',
+                      validation: mixtoVal,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
                       onChanged: (_) => setModalState(() {}),
-                      decoration: const InputDecoration(
-                        labelText: 'Monto en Efectivo (\$)',
-                        border: OutlineInputBorder(),
-                      ),
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      'Resto por Transferencia: ${Formatters.pesos(mixtoTr)}',
+                      'Resto por Transferencia: ${Formatters.pesos(mixtoTrActual)}',
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
@@ -827,28 +863,30 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                   SizedBox(
                     height: 54,
                     child: FilledButton.icon(
-                      onPressed: () async {
-                        double ef = 0;
-                        double tr = 0;
-                        if (metodo == 'EFECTIVO') {
-                          ef = total;
-                        } else if (metodo == 'TRANSFERENCIA') {
-                          tr = total;
-                        } else {
-                          ef = mixtoEf.clamp(0, total);
-                          tr = total - ef;
-                        }
+                      onPressed: puedeConfirmarCobro
+                          ? () async {
+                              double ef = 0;
+                              double tr = 0;
+                              if (metodo == 'EFECTIVO') {
+                                ef = total;
+                              } else if (metodo == 'TRANSFERENCIA') {
+                                tr = total;
+                              } else {
+                                ef = mixtoEf.clamp(0, total);
+                                tr = total - ef;
+                              }
 
-                        await pos.finalizarVenta(
-                          metodoPago: metodo,
-                          montoEfectivo: ef,
-                          montoTransferencia: tr,
-                        );
-                        if (pos.sonidoCobro) {
-                          FeedbackService.notificarCobro(sonido: true);
-                        }
-                        if (ctx.mounted) Navigator.pop(ctx);
-                      },
+                              await pos.finalizarVenta(
+                                metodoPago: metodo,
+                                montoEfectivo: ef,
+                                montoTransferencia: tr,
+                              );
+                              if (pos.sonidoCobro) {
+                                FeedbackService.notificarCobro(sonido: true);
+                              }
+                              if (ctx.mounted) Navigator.pop(ctx);
+                            }
+                          : null,
                       icon: const Icon(Icons.check_circle, size: 26),
                       label: const Text(
                         'CONFIRMAR VENTA',
@@ -1363,17 +1401,20 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                             pos.cambiarCantidad(index, 1);
                           },
                         ),
-                        SizedBox(
-                          width: 85,
-                          child: Text(
-                            Formatters.pesos(item.subtotal),
-                            textAlign: TextAlign.right,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 15,
+                        Flexible(
+                            flex: 0,
+                            child: Text(
+                              Formatters.pesos(item.subtotal),
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.clip,
+                              textAlign: TextAlign.right,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 14,
+                              ),
                             ),
                           ),
-                        ),
                       ],
                     ),
                   ),
@@ -1408,29 +1449,43 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
           if (pos.carrito.isNotEmpty) const SizedBox(width: 8),
           Expanded(
             child: SizedBox(
-              height: esHorizontal ? 48 : 54,
+              height: esHorizontal ? 60 : 66,
               child: FilledButton(
                 style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
                 ),
                 onPressed: pos.carrito.isEmpty ? null : _abrirModalCobro,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Text(
                       'COBRAR (${pos.cantidadTotalItems})',
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                    Text(
-                      Formatters.pesos(pos.totalCarrito),
-                      style: TextStyle(
-                        fontSize: esHorizontal ? 19 : 21,
-                        fontWeight: FontWeight.w900,
+                    const SizedBox(height: 2),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          Formatters.pesos(pos.totalCarrito),
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontSize: esHorizontal ? 18 : 20,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
                       ),
                     ),
                   ],
