@@ -1,3 +1,5 @@
+﻿import '../core/db_service.dart';
+import '../core/categorias.dart';
 // ignore_for_file: deprecated_member_use
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -7,6 +9,7 @@ import 'package:provider/provider.dart';
 
 import '../core/feedback_service.dart';
 import '../core/formatters.dart';
+import '../widgets/selector_categorias.dart';
 import '../core/form_validation.dart';
 import '../models/modelos.dart';
 import '../providers/pos_provider.dart';
@@ -236,10 +239,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     });
   }
 
-  double? _parseDecimal(String texto) {
-    final limpio = texto.trim().replaceAll(',', '.');
-    return double.tryParse(limpio);
-  }
+  double? _parseDecimal(String texto) => Formatters.parseDecimal(texto);
 
   bool _esCodigoValido(String codigo) {
     if (!RegExp(r'^\d{8,13}$').hasMatch(codigo)) return false;
@@ -322,6 +322,23 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
 
       if (!mounted) return;
 
+      if (producto != null && !producto.activo) {
+        _limpiarCandidatoDesconocido();
+        _ultimoEscaneoGlobal = DateTime.now();
+        _cooldownCodigos[codigo] = DateTime.now();
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                '${producto.nombre} está desactivado. Reactivalo desde el catálogo.',
+              ),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        return;
+      }
+
       if (producto != null) {
         _limpiarCandidatoDesconocido();
         final marcaFinal = DateTime.now();
@@ -375,7 +392,24 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
           vibracion: pos.scannerVibracion,
         );
 
-        await _mostrarDialogoAltaRapida(codigo);
+        final candidatos = await DbService.instance.buscarProductos(query: codigo);
+        Producto? inactivoExistente;
+        for (final cand in candidatos) {
+          if ((cand.codigoBarras ?? '').trim().toLowerCase() == codigo.trim().toLowerCase() && !cand.activo) {
+            inactivoExistente = cand;
+            break;
+          }
+        }
+        if (inactivoExistente != null && inactivoExistente.id != null) {
+          await DbService.instance.database.then((db) => db.update(
+            'productos',
+            {'activo': 1, 'desactivado_por_stock': 0},
+            where: 'id = ?',
+            whereArgs: [inactivoExistente!.id],
+          ));
+          inactivoExistente = inactivoExistente.copyWith(activo: true);
+        }
+        await _mostrarDialogoAltaRapida(codigo, productoInactivo: inactivoExistente);
         final marcaFinal = DateTime.now();
         _ultimoEscaneoGlobal = marcaFinal;
         _cooldownCodigos[codigo] = marcaFinal;
@@ -385,28 +419,37 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _mostrarDialogoAltaRapida(String codigo) async {
+  Future<void> _mostrarDialogoAltaRapida(String codigo, {Producto? productoInactivo}) async {
     _inactivityTimer?.cancel();
     setState(() => _camaraPausadaPorModal = true);
     await _scannerController.stop();
 
     if (!mounted) return;
-    final nombreCtrl = TextEditingController();
-    final costoCtrl = TextEditingController();
-    final ventaCtrl = TextEditingController();
-    final stockCtrl = TextEditingController(text: '1');
-    final minCtrl = TextEditingController(text: '3');
-    final catCtrl = TextEditingController(text: 'General');
+    final categoriasBase = await DbService.instance.obtenerCategorias();
+    if (!mounted) return;
+
+    final nombreCtrl = TextEditingController(text: productoInactivo?.nombre ?? '');
+    final costoCtrl = TextEditingController(text: (productoInactivo != null && productoInactivo.precioCosto > 0) ? Formatters.miles(productoInactivo.precioCosto, decimales: productoInactivo.precioCosto.truncateToDouble() == productoInactivo.precioCosto ? 0 : 2) : '0');
+    final ventaCtrl = TextEditingController(text: (productoInactivo != null && productoInactivo.precioVenta > 0) ? Formatters.miles(productoInactivo.precioVenta, decimales: productoInactivo.precioVenta.truncateToDouble() == productoInactivo.precioVenta ? 0 : 2) : '0');
+    final stockCtrl = TextEditingController(text: (productoInactivo != null && productoInactivo.stockActual > 0) ? Formatters.miles(productoInactivo.stockActual) : '0');
+    final minCtrl = TextEditingController(text: Formatters.miles(productoInactivo?.stockMinimo ?? 0));
+    final catCtrl = TextEditingController(text: productoInactivo?.categoria ?? 'General');
     bool esRapido = false;
+    bool ventaEditadaManual = false;
     String? errorMsg;
 
-    final rubrosSugeridos = [
-      'General',
-      'Bebidas',
-      'Golosinas',
-      'Cigarrillos',
-      'Panadería',
-    ];
+    final todasCategorias = armarListaCategorias(categoriasBase);
+
+    // Mismo formato que en Catálogo: separador de miles mientras se escribe.
+    void formatearCampo(TextEditingController c, {bool permitirDecimales = false}) {
+      final fmt = Formatters.inputMiles(c.text, permitirDecimales: permitirDecimales);
+      if (fmt != c.text) {
+        c.value = TextEditingValue(
+          text: fmt,
+          selection: TextSelection.collapsed(offset: fmt.length),
+        );
+      }
+    }
 
     await showDialog(
       context: context,
@@ -422,23 +465,85 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
             emptyMessage: 'El nombre es obligatorio',
             validMessage: 'Nombre válido',
           );
+          final ventaParsed = _parseDecimal(ventaCtrl.text);
           final ventaVal = FormRules.validatePositivePrice(
-            rawValue: ventaCtrl.text,
+            rawValue: ventaParsed?.toString() ?? '',
             forceInvalidInitially: ventaCtrl.text.trim().isEmpty,
             invalidMessage: 'Ingresá un precio de venta mayor a 0',
             validMessage: 'Precio de venta válido',
           );
-          final stockVal = FormRules.validateNonNegativeInt(
-            rawValue: stockCtrl.text,
-            invalidMessage: 'Ingresá un stock inicial válido (0 o más)',
-            validMessage: 'Stock inicial válido',
-          );
-          final puedeGuardar =
-              nombreVal.isValid && ventaVal.isValid && stockVal.isValid;
-
+          final stockParsed = Formatters.parseEnteroMiles(stockCtrl.text);
+          final stockVal = (stockParsed != null && stockParsed >= 1)
+              ? const FieldValidationState(
+                  status: FieldStatus.validGreen,
+                  message: 'Stock inicial válido',
+                )
+              : const FieldValidationState(
+                  status: FieldStatus.invalidRed,
+                  message: 'Con 0 queda desactivado',
+                );
+          final costoVal = costo > 0
+              ? const FieldValidationState(
+                  status: FieldStatus.validGreen,
+                  message: 'Precio de costo válido',
+                )
+              : const FieldValidationState(
+                  status: FieldStatus.invalidRed,
+                  message: 'Ingresá un costo mayor a 0',
+                );
+          final minParsed = Formatters.parseEnteroMiles(minCtrl.text) ?? 0;
+          final minVal = minParsed <= 0
+              ? const FieldValidationState(
+                  status: FieldStatus.invalidRed,
+                  message: 'Ingresá un mínimo mayor a 0',
+                )
+              : (stockParsed != null && minParsed > stockParsed)
+                  ? const FieldValidationState(
+                      status: FieldStatus.invalidRed,
+                      message: 'No puede superar al stock inicial',
+                    )
+                  : const FieldValidationState(
+                      status: FieldStatus.validGreen,
+                      message: 'Stock mínimo válido',
+                    );
+          final stockOk = stockParsed != null && stockParsed > 0 && stockParsed >= minParsed;
+          final stockValEfectivo = !stockOk
+              ? const FieldValidationState(
+                  status: FieldStatus.invalidRed,
+                  message: 'Debe ser > 0 y >= mínimo',
+                )
+              : stockVal;
+          final ventaMayorCosto = venta > costo;
+          final ventaValEfectivo = (venta > 0 && !ventaMayorCosto)
+              ? const FieldValidationState(
+                  status: FieldStatus.invalidRed,
+                  message: 'Debe ser mayor al costo',
+                )
+              : ventaVal;
+          final puedeGuardar = nombreVal.isValid &&
+              costoVal.isValid &&
+              ventaValEfectivo.isValid &&
+              stockValEfectivo.isValid &&
+              minVal.isValid &&
+              ventaMayorCosto &&
+              stockOk;
           return AlertDialog(
-            title: const Text('Producto nuevo'),
-            content: SingleChildScrollView(
+            insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
+            title: Row(
+              children: [
+                IconButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  icon: const Icon(Icons.arrow_back),
+                  tooltip: 'Volver',
+                  visualDensity: VisualDensity.compact,
+                ),
+                const SizedBox(width: 4),
+                const Expanded(child: Text('Producto nuevo')),
+              ],
+            ),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -473,16 +578,22 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
-                        child: TextField(
+                        child: ValidatedFieldBox(
                           controller: costoCtrl,
+                          label: 'Precio Costo (\$) *',
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
-                          onChanged: (_) => setDialogState(() {}),
-                          decoration: const InputDecoration(
-                            labelText: 'Precio Costo (\$)',
-                            border: OutlineInputBorder(),
-                          ),
+                          validation: costoVal,
+                          onChanged: (_) {
+                            formatearCampo(costoCtrl, permitirDecimales: true);
+                            final costoNum = _parseDecimal(costoCtrl.text);
+                            if (!ventaEditadaManual && costoNum != null && costoNum > 0) {
+                              final sugerida = (costoNum * 1.30).round();
+                              ventaCtrl.text = Formatters.miles(sugerida);
+                            }
+                            setDialogState(() => errorMsg = null);
+                          },
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -490,12 +601,15 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                         child: ValidatedFieldBox(
                           controller: ventaCtrl,
                           label: 'Precio Venta (\$) *',
-                          validation: ventaVal,
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
-                          onChanged: (_) =>
-                              setDialogState(() => errorMsg = null),
+                          validation: ventaValEfectivo,
+                          onChanged: (_) {
+                            ventaEditadaManual = true;
+                            formatearCampo(ventaCtrl, permitirDecimales: true);
+                            setDialogState(() => errorMsg = null);
+                          },
                         ),
                       ),
                     ],
@@ -521,21 +635,25 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                         child: ValidatedFieldBox(
                           controller: stockCtrl,
                           label: 'Stock inicial *',
-                          validation: stockVal,
+                          validation: stockValEfectivo,
                           keyboardType: TextInputType.number,
-                          onChanged: (_) =>
-                              setDialogState(() => errorMsg = null),
+                          onChanged: (_) {
+                            formatearCampo(stockCtrl);
+                            setDialogState(() => errorMsg = null);
+                          },
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: TextField(
+                        child: ValidatedFieldBox(
                           controller: minCtrl,
+                          label: 'Stock mínimo *',
                           keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Stock mínimo',
-                            border: OutlineInputBorder(),
-                          ),
+                          validation: minVal,
+                          onChanged: (_) {
+                            formatearCampo(minCtrl);
+                            setDialogState(() => errorMsg = null);
+                          },
                         ),
                       ),
                     ],
@@ -544,28 +662,17 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                   TextField(
                     controller: catCtrl,
                     textCapitalization: TextCapitalization.words,
+                    onChanged: (_) => setDialogState(() {}),
                     decoration: const InputDecoration(
                       labelText: 'Rubro / Categoría',
                       border: OutlineInputBorder(),
                     ),
                   ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: rubrosSugeridos
-                        .map(
-                          (r) => ActionChip(
-                            label: Text(
-                              r,
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () =>
-                                setDialogState(() => catCtrl.text = r),
-                          ),
-                        )
-                        .toList(),
+                  const SizedBox(height: 8),
+                  SelectorCategorias(
+                    categorias: todasCategorias,
+                    seleccionada: catCtrl.text,
+                    onSeleccionar: (c) => setDialogState(() => catCtrl.text = c),
                   ),
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
@@ -577,6 +684,19 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                       style: TextStyle(fontSize: 14),
                     ),
                   ),
+                  if ((venta > 0 && venta <= costo) || ((Formatters.parseEnteroMiles(stockCtrl.text) ?? 0) < (Formatters.parseEnteroMiles(minCtrl.text) ?? 0))) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      (venta > 0 && venta <= costo)
+                          ? 'El precio de venta debe ser mayor al costo.'
+                          : 'El stock no puede ser menor al mínimo.',
+                      style: TextStyle(
+                        color: Theme.of(ctx).colorScheme.error,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
                   if (errorMsg != null) ...[
                     const SizedBox(height: 4),
                     Text(
@@ -591,6 +711,7 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                 ],
               ),
             ),
+            ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
@@ -600,20 +721,26 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                 onPressed: puedeGuardar
                     ? () async {
                         final nombre = nombreCtrl.text.trim();
-                        final precioVenta = _parseDecimal(ventaCtrl.text)!;
+                        final precioVenta = _parseDecimal(ventaCtrl.text);
+                        if (nombre.isEmpty ||
+                            precioVenta == null ||
+                            precioVenta <= 0) {
+                          return;
+                        }
                         final precioCosto = _parseDecimal(costoCtrl.text) ?? 0;
                         final stockActual =
-                            int.parse(stockCtrl.text.trim());
+                            Formatters.parseEnteroMiles(stockCtrl.text) ?? 0;
                         final stockMinimo =
-                            int.tryParse(minCtrl.text.trim()) ?? 3;
+                            Formatters.parseEnteroMiles(minCtrl.text) ?? 3;
+                        final categoria = catCtrl.text.trim().isEmpty
+                            ? 'General'
+                            : catCtrl.text.trim();
 
                         await context.read<PosProvider>().crearProductoRapido(
                               Producto(
                                 codigoBarras: codigo,
                                 nombre: nombre,
-                                categoria: catCtrl.text.trim().isEmpty
-                                    ? 'General'
-                                    : catCtrl.text.trim(),
+                                categoria: categoria,
                                 precioCosto: precioCosto,
                                 precioVenta: precioVenta,
                                 stockActual: stockActual,
@@ -653,7 +780,6 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
       }
     }
   }
-
   Future<void> _abrirModalCobro() async {
     final pos = context.read<PosProvider>();
     if (pos.carrito.isEmpty) return;
@@ -736,12 +862,21 @@ class _PosScreenState extends State<PosScreen> with WidgetsBindingObserver {
                         'Total a cobrar',
                         style: TextStyle(fontSize: 18),
                       ),
-                      Text(
-                        Formatters.pesos(total),
-                        style: TextStyle(
-                          fontSize: 28,
-                          fontWeight: FontWeight.w900,
-                          color: Theme.of(ctx).colorScheme.primary,
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: Text(
+                            Formatters.pesos(total),
+                            maxLines: 1,
+                            softWrap: false,
+                            style: TextStyle(
+                              fontSize: 28,
+                              fontWeight: FontWeight.w900,
+                              color: Theme.of(ctx).colorScheme.primary,
+                            ),
+                          ),
                         ),
                       ),
                     ],

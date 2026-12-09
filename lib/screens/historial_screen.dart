@@ -1,4 +1,4 @@
-// ignore_for_file: deprecated_member_use
+﻿// ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -479,9 +479,7 @@ class _HistorialScreenState extends State<HistorialScreen> {
                         itemCount: paginaItems.length,
                         itemBuilder: (_, i) {
                           final v = paginaItems[i];
-                          final fechaTexto = esTurnoActual
-                              ? Formatters.hora(v.fechaHora)
-                              : Formatters.fechaHora(v.fechaHora);
+                          final lineaFecha = Formatters.fechaHora(v.fechaHora);
                           return Card(
                             margin: const EdgeInsets.only(bottom: 8),
                             child: ListTile(
@@ -500,9 +498,8 @@ class _HistorialScreenState extends State<HistorialScreen> {
                                 ),
                               ),
                               title: Text(
-                                'Venta #${v.id} • $fechaTexto',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                                'VENTA #${v.id}',
+                                softWrap: true,
                                 style: TextStyle(
                                   fontWeight: FontWeight.bold,
                                   decoration: v.anulada
@@ -513,24 +510,45 @@ class _HistorialScreenState extends State<HistorialScreen> {
                               subtitle: Builder(
                                 builder: (_) {
                                   final desc = _resumenVentas[v.id];
-                                  final meta = v.anulada
-                                      ? 'ANULADA • ${v.metodoPago}${esTurnoActual ? '' : ' • Turno #${v.turnoId}'}'
-                                      : '${v.metodoPago}${esTurnoActual ? '' : ' • Turno #${v.turnoId}'}';
-                                  final texto = (desc != null && desc.isNotEmpty)
-                                      ? '$desc • $meta'
-                                      : meta;
-                                  return Text(
-                                    texto,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: v.anulada
-                                          ? scheme.error
-                                          : scheme.onSurfaceVariant,
-                                      fontWeight: v.anulada
-                                          ? FontWeight.w700
-                                          : FontWeight.normal,
-                                    ),
+                                  final turnoSuffix = esTurnoActual ? '' : ' • Turno #${v.turnoId}';
+                                  final lineaPago = v.anulada
+                                      ? 'ANULADA • ${v.metodoPago}$turnoSuffix'
+                                      : '${v.metodoPago}$turnoSuffix';
+                                  return Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        lineaFecha,
+                                        softWrap: true,
+                                        style: TextStyle(
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                      if (desc != null && desc.isNotEmpty) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          desc,
+                                          softWrap: true,
+                                          style: TextStyle(
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ],
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        lineaPago,
+                                        softWrap: true,
+                                        style: TextStyle(
+                                          color: v.anulada
+                                              ? scheme.error
+                                              : scheme.onSurfaceVariant,
+                                          fontWeight: v.anulada
+                                              ? FontWeight.w700
+                                              : FontWeight.w500,
+                                        ),
+                                      ),
+                                    ],
                                   );
                                 },
                               ),

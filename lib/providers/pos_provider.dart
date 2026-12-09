@@ -225,6 +225,7 @@ class PosProvider extends ChangeNotifier {
       _db.buscarProductos(query: texto);
 
   void agregarProducto(Producto producto) {
+    if (!producto.activo) return;
     final index = carrito.indexWhere((i) =>
         (producto.id != null && i.producto.id == producto.id) ||
         i.producto.nombre == producto.nombre);

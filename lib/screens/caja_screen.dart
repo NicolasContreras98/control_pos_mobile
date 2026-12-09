@@ -1,4 +1,4 @@
-// ignore: deprecated_member_use
+﻿// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../core/db_service.dart';
@@ -78,7 +78,7 @@ class _CajaScreenState extends State<CajaScreen> {
     final montoCtrl = TextEditingController();
     final motivoCtrl = TextEditingController();
 
-    await showDialog(
+    final guardado = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
@@ -124,7 +124,7 @@ class _CajaScreenState extends State<CajaScreen> {
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.pop(ctx),
+                onPressed: () => Navigator.pop(ctx, false),
                 child: const Text('Cancelar'),
               ),
               FilledButton(
@@ -142,8 +142,7 @@ class _CajaScreenState extends State<CajaScreen> {
                           monto: monto,
                           motivo: motivo,
                         );
-                        await pos.recargarTurno();
-                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (ctx.mounted) Navigator.pop(ctx, true);
                       }
                     : null,
                 child: const Text('Guardar'),
@@ -154,9 +153,15 @@ class _CajaScreenState extends State<CajaScreen> {
       ),
     );
 
-    montoCtrl.dispose();
-    motivoCtrl.dispose();
-    await _cargarMovimientos();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      montoCtrl.dispose();
+      motivoCtrl.dispose();
+    });
+
+    if (guardado == true && mounted) {
+      await pos.recargarTurno();
+      if (mounted) await _cargarMovimientos();
+    }
   }
 
   Future<void> _abrirCierreTurno() async {

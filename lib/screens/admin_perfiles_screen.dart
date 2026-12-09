@@ -848,6 +848,16 @@ class _AdminPerfilesScreenState extends State<AdminPerfilesScreen>
                   ),
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
+                    title: const Text('Desactivar productos (borrado lógico)'),
+                    subtitle: const Text(
+                      'Permite desactivar y reactivar productos desde el catálogo',
+                    ),
+                    value: desactivarProds,
+                    onChanged: (v) =>
+                        setModalState(() => desactivarProds = v ?? false),
+                  ),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
                     title: const Text('Auditar historial de cajas'),
                     value: cajas,
                     onChanged: (v) => setModalState(() => cajas = v ?? false),

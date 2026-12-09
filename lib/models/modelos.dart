@@ -126,6 +126,7 @@ class Producto {
   final int stockActual;
   final int stockMinimo;
   final bool esAccesoRapido;
+  final bool activo;
 
   Producto({
     this.id,
@@ -137,6 +138,7 @@ class Producto {
     this.stockActual = 0,
     this.stockMinimo = 3,
     this.esAccesoRapido = false,
+    this.activo = true,
   });
 
   Map<String, dynamic> toMap() {
@@ -152,7 +154,19 @@ class Producto {
       'stock_actual': stockActual,
       'stock_minimo': stockMinimo,
       'es_acceso_rapido': esAccesoRapido ? 1 : 0,
+      'activo': activo ? 1 : 0,
     };
+  }
+
+  /// Primera letra de cada palabra en mayúscula; el resto se respeta.
+  /// "coca cola  1.5l" -> "Coca Cola 1.5l". Así "YPF" no se rompe.
+  static String normalizarNombre(String texto) {
+    return texto
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .map((p) => p[0].toUpperCase() + p.substring(1))
+        .join(' ');
   }
 
   factory Producto.fromMap(Map<String, dynamic> map) {
@@ -166,6 +180,7 @@ class Producto {
       stockActual: (map['stock_actual'] as num?)?.toInt() ?? 0,
       stockMinimo: (map['stock_minimo'] as num?)?.toInt() ?? 3,
       esAccesoRapido: ((map['es_acceso_rapido'] as num?)?.toInt() ?? 0) == 1,
+      activo: ((map['activo'] as num?)?.toInt() ?? 1) == 1,
     );
   }
 
@@ -179,6 +194,7 @@ class Producto {
     int? stockActual,
     int? stockMinimo,
     bool? esAccesoRapido,
+    bool? activo,
   }) {
     return Producto(
       id: id ?? this.id,
@@ -190,6 +206,7 @@ class Producto {
       stockActual: stockActual ?? this.stockActual,
       stockMinimo: stockMinimo ?? this.stockMinimo,
       esAccesoRapido: esAccesoRapido ?? this.esAccesoRapido,
+      activo: activo ?? this.activo,
     );
   }
 }
@@ -262,6 +279,8 @@ class Rol {
 
   factory Rol.fromMap(Map<String, dynamic> map) {
     return Rol(
+      puedeDesactivarProductos:
+          ((map['puede_desactivar_productos'] as num?)?.toInt() ?? 0) == 1,
       id: (map['id'] as num?)?.toInt(),
       nombre: map['nombre']?.toString() ?? 'Operador',
       descripcion: map['descripcion']?.toString() ?? '',

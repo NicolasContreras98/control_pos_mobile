@@ -1,4 +1,4 @@
-// ignore: deprecated_member_use
+﻿// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 enum FieldStatus { neutral, invalidRed, validGreen }
@@ -90,7 +90,9 @@ class ValidatedFieldBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = validation.color;
+    final isNeutral = validation.status == FieldStatus.neutral;
+    final c = isNeutral ? Colors.grey.shade600 : validation.color;
+    final borderColor = isNeutral ? Colors.grey.shade400 : c;
     return TextField(
       controller: controller,
       keyboardType: keyboardType,
@@ -100,14 +102,18 @@ class ValidatedFieldBox extends StatelessWidget {
         labelText: label,
         labelStyle: TextStyle(color: c, fontWeight: FontWeight.w600),
         helperText: validation.message,
+        helperMaxLines: 3,
+        errorMaxLines: 3,
         helperStyle: TextStyle(color: c, fontWeight: FontWeight.w500),
         suffixIcon: suffixIcon ??
-            Icon(
-              validation.isValid ? Icons.check_circle : Icons.error,
-              color: c,
-            ),
+            (isNeutral
+                ? null
+                : Icon(
+                    validation.isValid ? Icons.check_circle : Icons.error,
+                    color: c,
+                  )),
         enabledBorder: OutlineInputBorder(
-          borderSide: BorderSide(color: c, width: 1.8),
+          borderSide: BorderSide(color: borderColor, width: 1.8),
           borderRadius: BorderRadius.circular(10),
         ),
         focusedBorder: OutlineInputBorder(

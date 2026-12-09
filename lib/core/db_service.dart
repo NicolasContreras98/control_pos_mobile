@@ -1,4 +1,4 @@
-import 'password_hasher.dart';
+﻿import 'password_hasher.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -30,7 +30,7 @@ class DbService {
 
     return openDatabase(
       path,
-      version: 2,
+      version: 3,
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
           try {
@@ -41,6 +41,11 @@ class DbService {
           } catch (_) {}
           try {
             await db.execute("UPDATE roles SET puede_desactivar_productos = 1 WHERE LOWER(nombre) LIKE '%admin%'");
+          } catch (_) {}
+        }
+        if (oldVersion < 3) {
+          try {
+            await db.execute("ALTER TABLE productos ADD COLUMN desactivado_por_stock INTEGER NOT NULL DEFAULT 0");
           } catch (_) {}
         }
       },
@@ -130,7 +135,8 @@ class DbService {
             stock_actual INTEGER NOT NULL DEFAULT 0,
             stock_minimo INTEGER NOT NULL DEFAULT 3,
             es_acceso_rapido INTEGER NOT NULL DEFAULT 0,
-            activo INTEGER NOT NULL DEFAULT 1
+            activo INTEGER NOT NULL DEFAULT 1,
+            desactivado_por_stock INTEGER NOT NULL DEFAULT 0
           )
         ''');
 
@@ -782,7 +788,7 @@ class DbService {
   Future<List<String>> obtenerCategorias() async {
     final db = await database;
     final rows = await db.rawQuery(
-      "SELECT DISTINCT categoria FROM productos WHERE COALESCE(activo, 1) = 1 AND categoria IS NOT NULL AND TRIM(categoria) != '' ORDER BY categoria ASC",
+      "SELECT DISTINCT categoria FROM productos WHERE categoria IS NOT NULL AND TRIM(categoria) != '' ORDER BY categoria ASC",
     );
     return rows.map((r) => r['categoria'].toString()).toList();
   }
@@ -791,10 +797,64 @@ class DbService {
     final db = await database;
     await db.update(
       'productos',
-      {'activo': 0, 'es_acceso_rapido': 0},
+      {'activo': 0, 'es_acceso_rapido': 0, 'desactivado_por_stock': 0},
       where: 'id = ?',
       whereArgs: [id],
     );
+  }
+
+  /// Desactiva el producto si quedó sin stock. Lo reactiva si volvió a tener
+  /// stock y había sido desactivado por esa razón (no por decisión manual).
+  Future<void> _sincronizarEstadoStock(DatabaseExecutor txn, int productoId) async {
+    final rows = await txn.query(
+      'productos',
+      columns: ['stock_actual', 'activo', 'desactivado_por_stock'],
+      where: 'id = ?',
+      whereArgs: [productoId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final stock = (rows.first['stock_actual'] as num?)?.toInt() ?? 0;
+    final activo = ((rows.first['activo'] as num?)?.toInt() ?? 1) == 1;
+    final porStock = ((rows.first['desactivado_por_stock'] as num?)?.toInt() ?? 0) == 1;
+
+    if (stock <= 0 && activo) {
+      await txn.update(
+        'productos',
+        {'activo': 0, 'desactivado_por_stock': 1},
+        where: 'id = ?',
+        whereArgs: [productoId],
+      );
+    } else if (stock > 0 && !activo && porStock) {
+      await txn.update(
+        'productos',
+        {'activo': 1, 'desactivado_por_stock': 0},
+        where: 'id = ?',
+        whereArgs: [productoId],
+      );
+    }
+  }
+
+  /// Reactiva un producto. Devuelve false si no tiene stock.
+  Future<bool> reactivarProducto(int id) async {
+    final db = await database;
+    final rows = await db.query(
+      'productos',
+      columns: ['stock_actual'],
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return false;
+    final stock = (rows.first['stock_actual'] as num?)?.toInt() ?? 0;
+    if (stock <= 0) return false;
+    await db.update(
+      'productos',
+      {'activo': 1, 'desactivado_por_stock': 0},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    return true;
   }
 
   Future<List<Producto>> obtenerAccesosRapidos() async {
@@ -847,17 +907,26 @@ class DbService {
     return rows.map((r) => Producto.fromMap(r)).toList();
   }
 
-  Future<Producto> guardarProducto(Producto producto) async {
+  Future<Producto> guardarProducto(Producto original) async {
     final db = await database;
-    final map = producto.toMap();
+    // Nombre con mayúscula por palabra antes de guardar.
+    final producto = original.copyWith(
+      nombre: Producto.normalizarNombre(original.nombre),
+    );
+    // "activo" y "desactivado_por_stock" no vienen del formulario:
+    // solo cambian con desactivar/reactivar y con el stock.
+    final map = producto.toMap()
+      ..remove('activo')
+      ..remove('desactivado_por_stock');
     if (producto.id == null) {
       final newId = await db.insert('productos', map, conflictAlgorithm: ConflictAlgorithm.replace);
+      await _sincronizarEstadoStock(db, newId);
       return producto.copyWith(id: newId);
     }
     await db.update('productos', map, where: 'id = ?', whereArgs: [producto.id]);
+    await _sincronizarEstadoStock(db, producto.id!);
     return producto;
   }
-
   double _redondearMultiplo(double valor, double multiplo) {
     if (multiplo <= 0) return double.parse(valor.toStringAsFixed(2));
     return (valor / multiplo).ceil() * multiplo;
@@ -940,6 +1009,7 @@ class DbService {
             'UPDATE productos SET stock_actual = stock_actual - ? WHERE id = ?',
             [item.cantidad, item.producto.id],
           );
+          await _sincronizarEstadoStock(txn, item.producto.id!);
         }
       }
 
@@ -1011,6 +1081,7 @@ class DbService {
             'UPDATE productos SET stock_actual = stock_actual + ? WHERE id = ?',
             [cant, prodId],
           );
+          await _sincronizarEstadoStock(txn, prodId);
         }
       }
 
@@ -1220,7 +1291,12 @@ class DbService {
     for (final row in rows) {
       final id = row['id'];
       final nombreLimpio = _limpiarTexto((row['nombre'] ?? '').toString());
-      final catLimpia = _resolverCategoria(nombreLimpio, (row['categoria'] ?? '').toString());
+      // Solo se recalcula la categoría de los productos en "General".
+      // Así no se pisan las categorías elegidas a mano en cada arranque.
+      final catActual = (row['categoria'] ?? '').toString().trim();
+      final catLimpia = (catActual.isEmpty || catActual == 'General')
+          ? _resolverCategoria(nombreLimpio, catActual)
+          : _limpiarTexto(catActual);
       batch.update(
         'productos',
         {
